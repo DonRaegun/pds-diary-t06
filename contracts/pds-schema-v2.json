@@ -1,0 +1,85 @@
+{
+  "name": "pds-schema-v2",
+  "description": "플랜두씨 다이어리의 실제 DB 구조(SQLite)와 날짜 규칙. db.js의 CREATE TABLE과 같아야 한다. 화면의 중심은 하루 한 장의 일기(날짜)이고, 그날의 할 일(Plan)·실행 기록(Do)·일기(See)가 날짜로 모인다. plans는 여러 날에 걸친 큰 계획으로, 할 일을 선택적으로 묶는다.",
+  "day_page": "GET /api/days/:date = tasks(due_date = date) + work_logs(work_date = date) + entry(diary_entries 한 장, 없으면 null) + 그날 할 일 기준 review. 오늘 페이지에는 overdue(오늘 전 마감, 미완료)도 함께 준다.",
+  "database": "SQLite (node:sqlite), 파일: data/pds.db",
+  "date_rules": {
+    "calendar_date": "start_date, end_date, due_date, work_date, done_date, entry_date 는 'YYYY-MM-DD' 문자열이며 한국 시간(Asia/Seoul) 달력 날짜다. 실제로 없는 날짜(예: 2026-02-30)는 400으로 거절한다.",
+    "timestamp": "*_at(created_at, updated_at, changed_at, completed_at, exported_at) 은 UTC ISO 8601 문자열(예: 2026-11-27T01:23:45.678Z)이다. 화면은 Asia/Seoul로 바꿔 보여 준다.",
+    "minutes": "시간 값은 모두 정수 분(minute). estimate_min >= 0, minutes >= 1, 최대 10000.",
+    "plan_period": "end_date >= start_date. 할 일을 계획에 묶으면(plan_id 있음) due_date는 그 계획의 start_date~end_date 안이어야 한다.",
+    "today": "'오늘'은 서버가 Asia/Seoul 기준으로 계산한다. 지연 판단과 돌아보기 as_of에 쓴다.",
+    "delayed": "완료된 할 일: done_date > due_date 이면 지연. 완료 안 된 할 일: due_date < 오늘 이면 지연.",
+    "blocked": "work_logs 중 blocked_reason이 빈 문자열이 아닌 기록이 하나라도 있으면 막힘."
+  },
+  "tables": {
+    "plans": {
+      "id": "INTEGER PRIMARY KEY",
+      "title": "TEXT NOT NULL (1~200자)",
+      "goal": "TEXT NOT NULL DEFAULT '' (0~1000자)",
+      "start_date": "TEXT NOT NULL (calendar_date)",
+      "end_date": "TEXT NOT NULL (calendar_date)",
+      "created_at": "TEXT NOT NULL (timestamp)",
+      "updated_at": "TEXT NOT NULL (timestamp)"
+    },
+    "plan_revisions": {
+      "_note": "계획을 만들거나 고칠 때마다 한 줄. 처음 계획(before_json = NULL)과 고친 내용이 모두 남는다. 지우지 않는다.",
+      "id": "INTEGER PRIMARY KEY",
+      "plan_id": "INTEGER NOT NULL → plans.id",
+      "before_json": "TEXT NULL — 고치기 전 {title, goal, start_date, end_date}",
+      "after_json": "TEXT NOT NULL — 고친 뒤 {title, goal, start_date, end_date}",
+      "reason": "TEXT NOT NULL — 고친 이유 ('처음 계획' 포함)",
+      "changed_at": "TEXT NOT NULL (timestamp)"
+    },
+    "tasks": {
+      "id": "INTEGER PRIMARY KEY",
+      "_note": "일기장의 그날 할 일(Plan). due_date가 일기 날짜다.",
+      "plan_id": "INTEGER NULL → plans.id (NULL이면 계획에 묶이지 않음)",
+      "title": "TEXT NOT NULL (1~200자)",
+      "due_date": "TEXT NOT NULL (calendar_date, 할 날짜. 계획에 묶이면 그 기간 안)",
+      "estimate_min": "INTEGER NOT NULL CHECK (>= 0)",
+      "created_at": "TEXT NOT NULL (timestamp)"
+    },
+    "work_logs": {
+      "_note": "실제로 한 일(Do). 한 할 일에 여러 번 남길 수 있다.",
+      "id": "INTEGER PRIMARY KEY",
+      "task_id": "INTEGER NOT NULL → tasks.id",
+      "work_date": "TEXT NOT NULL (calendar_date)",
+      "minutes": "INTEGER NOT NULL CHECK (> 0)",
+      "note": "TEXT NOT NULL DEFAULT ''",
+      "blocked_reason": "TEXT NOT NULL DEFAULT '' — 비어 있지 않으면 막힘",
+      "created_at": "TEXT NOT NULL (timestamp)"
+    },
+    "completions": {
+      "_note": "중복 완료 방지: task_id UNIQUE + request_key UNIQUE. 같은 할 일을 두 번 완료해도 한 줄만 남고 두 번째 응답은 200 '이미 완료로 기록되어 있습니다'.",
+      "id": "INTEGER PRIMARY KEY",
+      "task_id": "INTEGER NOT NULL UNIQUE → tasks.id",
+      "request_key": "TEXT NOT NULL UNIQUE",
+      "done_date": "TEXT NOT NULL (calendar_date)",
+      "completed_at": "TEXT NOT NULL (timestamp)"
+    },
+    "diary_entries": {
+      "_note": "하루 한 장의 일기. 같은 날 다시 저장하면(PUT /api/days/:date/entry) 그 한 장을 고친다. went_well/to_change가 그날의 돌아보기(See) 글이다.",
+      "id": "INTEGER PRIMARY KEY",
+      "entry_date": "TEXT NOT NULL UNIQUE (calendar_date)",
+      "mood": "TEXT NOT NULL DEFAULT '' — '', great, good, soso, tired, sad 중 하나",
+      "weather": "TEXT NOT NULL DEFAULT '' — '', sunny, cloudy, rainy, snowy, windy 중 하나",
+      "title": "TEXT NOT NULL DEFAULT '' (0~100자)",
+      "body": "TEXT NOT NULL DEFAULT '' (0~10000자, 일기 본문)",
+      "went_well": "TEXT NOT NULL DEFAULT '' (잘된 점)",
+      "to_change": "TEXT NOT NULL DEFAULT '' (다음에 바꿀 점)",
+      "created_at": "TEXT NOT NULL (timestamp)",
+      "updated_at": "TEXT NOT NULL (timestamp)"
+    }
+  },
+  "review": {
+    "_note": "돌아보기 숫자는 저장하지 않고 매번 tasks/work_logs/completions에서 계산한다. 하루(GET /api/days/:date/review/:metric)와 계획(GET /api/plans/:id/review/:metric) 두 범위가 있고, 각각 그 숫자의 근거 목록을 준다(건수 또는 분 합계가 숫자와 같다).",
+    "planned": "할 일 수",
+    "done": "completions가 있는 할 일 수",
+    "delayed": "date_rules.delayed에 해당하는 할 일 수",
+    "blocked": "date_rules.blocked에 해당하는 할 일 수",
+    "estimate": "estimate_min 합계(분)",
+    "actual": "그 할 일들의 work_logs.minutes 합계(분, 기록한 날짜와 무관)"
+  },
+  "export": "GET /api/export — 위 여섯 테이블 전체 + 계획별 review를 JSON 파일 한 개로 내려준다."
+}
