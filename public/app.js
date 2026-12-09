@@ -31,6 +31,7 @@ const addDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 const dow = (d) => WEEK[new Date(d + 'T00:00:00Z').getUTCDay()];
 const md = (d) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일`;
+const ymd = (d) => (d.slice(0, 4) === today().slice(0, 4) ? '' : d.slice(0, 4) + '년 ') + md(d); // 올해가 아니면 연도도
 const dayOfYear = (d) => Math.round((Date.parse(d) - Date.parse(d.slice(0, 4) + '-01-01')) / 864e5) + 1;
 const fmtTime = (iso) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
 const formData = (form) => Object.fromEntries(new FormData(form));
@@ -499,7 +500,7 @@ async function plansView({ planId, metric }) {
     h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, 'Plans'), h('h1', {}, '계획')),
     h('p', { class: 'muted small' }, '며칠~몇 주짜리 계획입니다. 일기에서 할 일을 추가할 때 계획을 고르면 여기에 모입니다.'),
     plans.length ? h('ul', { class: 'plan-list' }, plans.map((p) => h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' },
-      h('b', {}, p.title), h('span', { class: 'muted small' }, `${md(p.start_date)} – ${md(p.end_date)}`))))) : h('p', { class: 'muted' }, '아직 계획이 없습니다.'),
+      h('b', {}, p.title), h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`))))) : h('p', { class: 'muted' }, '아직 계획이 없습니다.'),
     section('New', '새 계획', create),
   ];
   if (!planId || planId === 'new') return { left, right: [h('p', { class: 'muted empty-page' }, '왼쪽에서 계획을 고르거나 새로 만들어 보세요.')] };

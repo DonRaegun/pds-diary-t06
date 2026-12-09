@@ -96,14 +96,19 @@ export function createApp(db) {
       const before = { title: old.title, goal: old.goal, start_date: old.start_date, end_date: old.end_date };
       if (JSON.stringify(before) === JSON.stringify(p)) bad('바뀐 내용이 없습니다');
       const reason = text(b.reason, '고친 이유', { max: 500 });
-      await batch([
-        ['UPDATE plans SET title=?, goal=?, start_date=?, end_date=?, updated_at=? WHERE id=?', p.title, p.goal, p.start_date, p.end_date, t, id],
-        ['INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) VALUES (?,?,?,?,?)', id, JSON.stringify(before), JSON.stringify(p), reason, t],
+      const { n } = await q('SELECT COUNT(*) n FROM tasks WHERE plan_id = ? AND (due_date < ? OR due_date > ?)').get(id, p.start_date, p.end_date);
+      if (n) bad(`새 기간 밖에 이 계획의 할 일이 ${n}개 있습니다. 할 일 날짜를 먼저 옮기거나 기간을 넓혀 주세요`);
+      // 읽은 뒤 다른 곳에서 먼저 고쳤으면(updated_at이 바뀜) 수정도 이력도 남기지 않는다
+      const [u] = await batch([
+        ['UPDATE plans SET title=?, goal=?, start_date=?, end_date=?, updated_at=? WHERE id=? AND updated_at=?', p.title, p.goal, p.start_date, p.end_date, t, id, old.updated_at],
+        ['INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) SELECT ?,?,?,?,? WHERE changes() > 0', id, JSON.stringify(before), JSON.stringify(p), reason, t],
       ]);
+      if (!u.rowsAffected) throw new HttpError(409, '그사이 다른 곳에서 이 계획을 고쳤습니다. 새로고침한 뒤 다시 고쳐 주세요');
       return plan(id);
     }],
     ['POST', /^\/api\/tasks$/, async (_, b) => {
       const due = date(b.due_date, '할 날짜');
+      if (b.plan_id && !/^\d+$/.test(String(b.plan_id))) bad('계획 번호가 올바르지 않습니다');
       const p = b.plan_id ? await plan(Number(b.plan_id)) : null;
       if (p && (due < p.start_date || due > p.end_date)) bad('할 날짜는 고른 계획 기간 안이어야 합니다');
       const r = await q('INSERT INTO tasks (plan_id, title, due_date, estimate_min, created_at) VALUES (?,?,?,?,?)').run(p?.id ?? null, text(b.title, '할 일 이름'), due, minutes(b.estimate_min, '예상 시간'), now());
@@ -175,6 +180,7 @@ export function createApp(db) {
       const key = text(b.request_key, '요청 키', { max: 100 });
       const r = await q('INSERT INTO completions (task_id, request_key, done_date, completed_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING').run(id, key, date(b.done_date ?? seoulToday(), '완료일'), now());
       const c = await q('SELECT * FROM completions WHERE task_id = ?').get(id);
+      if (!c) throw new HttpError(409, '이 요청 키는 다른 할 일에 이미 쓰였습니다. 새로고침한 뒤 다시 눌러 주세요');
       return r.changes ? [201, { ...c, message: '완료로 바꿨습니다' }] : [200, { ...c, message: '이미 완료로 기록되어 있습니다' }];
     }],
     ['GET', /^\/api\/plans\/(\d+)\/review\/(\w+)$/, async ([id, metric]) => {

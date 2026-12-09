@@ -432,3 +432,7 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 /* 넘기는 종이 복제본: 좌우는 자르고 아래로는 리본 끝이 보이게 */
 .flip-face { overflow: visible; clip-path: inset(0 0 -50px 0); } /* 리본 끝(46px)만 들어갈 만큼 */
 @media (max-width: 900px) { .page-ribbon { display: none; } }
+
+/* 띄어쓰기 없는 긴 계획 이름도 줄바꿈, 기간은 한 줄 */
+.plan-list b, .page h2 { overflow-wrap: anywhere; min-width: 0; }
+.plan-list a > span { white-space: nowrap; flex-shrink: 0; }

@@ -130,3 +130,30 @@ test('한 해 달력: 달마다 일기 장수와 할 일 완료/전체', async (
   const { body } = await call('/api/year/2025');
   assert.deepEqual(body.find((m) => m.month === '2025-03'), { month: '2025-03', entries: 1, tasks: 1, done: 1 });
 });
+
+test('계획 기간을 줄여 할 일이 밖으로 나가면 거부하고 이력도 남기지 않는다', async () => {
+  const { body: p } = await call('/api/plans', { ...plan, start_date: '2027-05-01', end_date: '2027-05-31' });
+  await call('/api/tasks', { title: '말일', due_date: '2027-05-31', estimate_min: 10, plan_id: p.id });
+  const r = await call(`/api/plans/${p.id}`, { ...plan, start_date: '2027-05-01', end_date: '2027-05-15', reason: '단축' }, 'PUT');
+  assert.equal(r.status, 400);
+  assert.equal((await call(`/api/plans/${p.id}`)).body.revisions.length, 1);
+  assert.equal((await call('/api/tasks', { title: 'x', due_date: '2027-05-02', estimate_min: 1, plan_id: 'abc' })).status, 400);
+});
+
+test('동시에 고치면 한 건만 반영되고 이력의 고치기 전 값이 이어진다', async () => {
+  const { body: p } = await call('/api/plans', plan);
+  const rs = await Promise.all([1, 2, 3].map((i) => call(`/api/plans/${p.id}`, { ...plan, title: '동시' + i, reason: 'r' + i }, 'PUT')));
+  const ok = rs.filter((r) => r.status === 200).length;
+  assert.ok(ok >= 1 && rs.every((r) => r.status === 200 || r.status === 409));
+  const { body } = await call(`/api/plans/${p.id}`);
+  assert.equal(body.revisions.length, 1 + ok);
+  body.revisions.slice(1).forEach((rv, i) => assert.equal(JSON.parse(rv.before_json).title, JSON.parse(body.revisions[i].after_json).title));
+});
+
+test('다른 할 일에 쓴 요청 키로 완료하면 완료된 척하지 않는다', async () => {
+  const day = '2027-06-01';
+  const { body: a } = await call('/api/tasks', { title: 'A', due_date: day, estimate_min: 5 });
+  const { body: b } = await call('/api/tasks', { title: 'B', due_date: day, estimate_min: 5 });
+  assert.equal((await call(`/api/tasks/${a.id}/complete`, { request_key: 'same-key' })).status, 201);
+  assert.equal((await call(`/api/tasks/${b.id}/complete`, { request_key: 'same-key' })).status, 409);
+});
