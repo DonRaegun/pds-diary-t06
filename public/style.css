@@ -489,3 +489,7 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .pager button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font-size: 18px; cursor: pointer; }
 .pager button:disabled { opacity: .35; cursor: default; }
 .pager button:not(:disabled):hover { border-color: var(--accent); color: var(--accent); }
+.plan-list, .tall .plan-list { max-height: none; overflow: visible; margin-bottom: 8px; }
+.plan-list a { min-height: 44px; align-items: center; }
+.plan-search { width: 100%; margin: 4px 0 8px; }
+.list-hint { margin: -4px 0 10px; font-size: 12px; }
