@@ -355,8 +355,8 @@ async function dayView({ date, metric }) {
   const when = date === today() ? '오늘' : '이날';
   // 할 일 줄의 「기록」 버튼: 실행 기록 폼을 열고 그 할 일을 미리 골라 준다
   const openLog = (taskId) => {
-    const d = document.querySelector('details.do-log'); if (!d) return;
-    d.open = true; d.querySelector('[name=task_id]').value = String(taskId);
+    const d = document.querySelector('.do-log'); if (!d) return;
+    d.hidden = false; d.querySelector('[name=task_id]').value = String(taskId);
     d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); d.querySelector('[name=minutes]').focus({ preventScroll: true });
   };
 
@@ -392,8 +392,8 @@ async function dayView({ date, metric }) {
       h('p', { class: 'muted small how' }, '실제로 무엇을 했고 얼마나 걸렸는지 남겨 보세요.'),
       day.logs.length ? h('ul', { class: 'logs' }, day.logs.map((l) => h('li', {},
         h('div', { class: 'row-between' }, h('b', {}, l.task_title), h('span', { class: 'muted small' }, (l.started_at ? `${hhmm(l.started_at)}–${hhmm(l.ended_at)} · ` : '') + `${l.minutes}분`)),
-        l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점: ' + l.blocked_reason)))) : h('p', { class: 'muted' }, '아직 실행 기록이 없습니다.'),
-      allTasks.length ? h('details', { class: 'more do-log' }, h('summary', {}, '+ 실행 기록 추가'),
+        l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점: ' + l.blocked_reason)))) : h('p', { class: 'muted' }, allTasks.length ? '아직 실행 기록이 없습니다. 위 할 일의 「기록」 버튼을 눌러 남겨 보세요.' : '아직 실행 기록이 없습니다.'),
+      allTasks.length ? h('div', { class: 'do-log', hidden: true }, // 위 할 일 줄의 「기록」 버튼을 누르면 나타난다
         h('form', { class: 'stack', onsubmit: submitter(async (d, f) => {
           const { task_id, ...rest } = d;
           await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date }); f.reset(); toast('기록했습니다'); render();
@@ -405,7 +405,7 @@ async function dayView({ date, metric }) {
         field('걸린 시간(분) — 시작·종료를 적으면 비워도 됩니다', h('input', { type: 'number', name: 'minutes', min: 1, step: 1 })),
         field('무엇을 했나요', h('input', { name: 'note', maxlength: 1000 })),
         field('막힌 점 (선택)', h('input', { name: 'blocked_reason', maxlength: 500 })),
-        h('button', { class: 'link-btn' }, '+ 기록 남기기'))) : h('p', { class: 'muted small' }, '할 일을 먼저 추가하면 기록할 수 있습니다.')),
+        h('div', { class: 'row-between' }, h('button', { type: 'button', class: 'link-btn muted', onclick: (e) => { e.target.closest('.do-log').hidden = true; } }, '닫기'), h('button', { class: 'link-btn' }, '+ 기록 남기기')))) : h('p', { class: 'muted small' }, '할 일을 먼저 추가하면 기록할 수 있습니다.')),
 
     section('03 See · 점검', `${when} 하루 돌아보기`,
       stats(day.review, `#day/${date}`, metric),
