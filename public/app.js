@@ -519,21 +519,27 @@ function planFields(p = {}) {
 
 // 할 일 검색·거르기·정렬 (서버가 처리). 고른 값은 계획을 옮기기 전까지 기억한다
 const TF0 = { q: '', status: '', tag: '', priority: '', sort: 'due', dir: 'asc' };
-let tf = { ...TF0 }, tfPlan = null;
+let tf = { ...TF0 }, tfPlan = null, tfPage = 1;
+const PER_PAGE = 3; // 한 쪽에 보이는 할 일 수
 const SORT_LABEL = { due: ['마감일', '빠른 순', '늦은 순'], priority: ['우선순위', '높은 것 먼저', '낮은 것 먼저'], estimate: ['예상 시간', '짧은 순', '긴 순'], title: ['이름', '가나다 순', '가나다 거꾸로'], created: ['등록', '오래된 순', '최근 순'] };
 
 async function taskBrowser(plan) {
-  if (tfPlan !== plan.id) { tf = { ...TF0 }; tfPlan = plan.id; }
-  const list = h('ul', { class: 'tasks' }), note = h('p', { class: 'muted small sort-note' }), count = h('span', { class: 'muted small' });
+  if (tfPlan !== plan.id) { tf = { ...TF0 }; tfPlan = plan.id; tfPage = 1; }
+  const list = h('ul', { class: 'tasks' }), pager = h('nav', { class: 'pager', 'aria-label': '할 일 쪽 넘기기' }), note = h('p', { class: 'muted small sort-note' }), count = h('span', { class: 'muted small' });
   async function load() {
     const rows = await api('/tasks?' + new URLSearchParams({ plan_id: plan.id, ...Object.fromEntries(Object.entries(tf).filter(([, v]) => v)) }));
     const [name, up, down] = SORT_LABEL[tf.sort];
     note.textContent = `정렬 기준: ${name} ${tf.dir === 'asc' ? up : down} → 같으면 ${tf.sort === 'due' ? '' : '마감일 → '}${tf.sort === 'priority' ? '' : '우선순위 → '}번호 순`;
     count.textContent = `${rows.length}개 보임`;
-    list.replaceChildren(...(rows.length ? rows.map((t) => taskLine(t, { link: true })) : [h('li', { class: 'muted' }, '조건에 맞는 할 일이 없습니다.')]));
+    const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+    tfPage = Math.min(Math.max(1, tfPage), pages); // 삭제·거르기로 쪽이 줄면 마지막 쪽으로
+    const go = (n) => () => { tfPage = n; load().catch((err) => toast(err.message, false)); };
+    list.replaceChildren(...(rows.length ? rows.slice((tfPage - 1) * PER_PAGE, tfPage * PER_PAGE).map((t) => taskLine(t, { link: true })) : [h('li', { class: 'muted' }, '조건에 맞는 할 일이 없습니다.')]));
+    pager.hidden = pages < 2;
+    pager.replaceChildren(h('button', { type: 'button', 'aria-label': '이전 쪽', disabled: tfPage <= 1, onclick: go(tfPage - 1) }, '‹'), h('span', { 'aria-live': 'polite' }, `${tfPage} / ${pages}`), h('button', { type: 'button', 'aria-label': '다음 쪽', disabled: tfPage >= pages, onclick: go(tfPage + 1) }, '›'));
   }
   let timer;
-  const set = (k, delay = 0) => (e) => { tf[k] = e.target.value; clearTimeout(timer); timer = setTimeout(() => load().catch((err) => toast(err.message, false)), delay); };
+  const set = (k, delay = 0) => (e) => { tf[k] = e.target.value; tfPage = 1; clearTimeout(timer); timer = setTimeout(() => load().catch((err) => toast(err.message, false)), delay); };
   const sel = (k, label, opts) => h('select', { 'aria-label': label, onchange: set(k) }, opts.map(([v, t]) => h('option', { value: v, selected: tf[k] === v }, t)));
   const tags = [...new Set(plan.tasks.flatMap((t) => t.tags))].sort();
   const tools = h('form', { class: 'task-tools', onsubmit: (e) => e.preventDefault(), role: 'search' },
@@ -554,7 +560,7 @@ async function taskBrowser(plan) {
       prioSelect(), h('input', { name: 'tags', maxlength: 120, placeholder: '태그 (쉼표로 구분)', 'aria-label': '태그', class: 'tags-in' }),
       h('button', { class: 'link-btn' }, '추가')));
   await load();
-  return h('div', {}, h('details', { class: 'more add-fold' }, h('summary', {}, '+ 이 계획에 할 일 추가'), add), tools, note, list);
+  return h('div', {}, h('details', { class: 'more add-fold' }, h('summary', {}, '+ 이 계획에 할 일 추가'), add), tools, note, list, pager);
 }
 
 async function plansView({ planId, metric }) {

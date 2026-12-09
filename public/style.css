@@ -483,3 +483,9 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .plan-list::-webkit-scrollbar-thumb, .sort-note + .tasks::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
 .task-tools { gap: 8px; }
 .tall .plan-list { max-height: 400px; }
+.sort-note + .tasks { max-height: none; overflow: visible; }
+.pager { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 8px; font-size: 14px; color: var(--muted); }
+.pager[hidden] { display: none; }
+.pager button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font-size: 18px; cursor: pointer; }
+.pager button:disabled { opacity: .35; cursor: default; }
+.pager button:not(:disabled):hover { border-color: var(--accent); color: var(--accent); }
