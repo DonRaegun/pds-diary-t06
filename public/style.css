@@ -531,3 +531,6 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 /* 꼭 입력해야 하는 칸에는 * 를 자동으로 붙인다 */
 .field:has(:required) > span::after { content: ' *'; color: var(--ribbon); font-weight: 700; }
 .req-note { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+
+.check-line { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 13px; cursor: pointer; }
+.check-line input { width: 18px; height: 18px; }

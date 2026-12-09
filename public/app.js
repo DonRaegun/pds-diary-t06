@@ -375,7 +375,7 @@ async function dayView({ date, metric }) {
       activePlans.length > 0 && h('p', { class: 'muted small' }, '진행 중인 계획 ', activePlans.map((p) => h('a', { class: 'chip', href: '#plans/' + p.id }, p.title)))),
 
     section('01 Plan · 계획', `${when} 할 일 ${day.tasks.filter((t) => t.done).length}/${day.tasks.length}`,
-      h('p', { class: 'muted small how' }, '해야 할 일을 정하고, 끝나면 체크하세요. 얼마나 했는지는 「기록」 버튼으로 남겨요.'),
+      h('p', { class: 'muted small how' }, '해야 할 일을 정하고, 얼마나 했는지는 「기록」 버튼으로 남겨요. 기록하면서 끝냈다고 표시할 수도 있어요.'),
       day.tasks.length ? h('ul', { class: 'tasks' }, day.tasks.map((t) => taskLine(t, { onLog: openLog }))) : h('p', { class: 'muted' }, '이날 할 일이 없습니다.'),
       day.overdue.length > 0 && h('details', { class: 'overdue' }, h('summary', { class: 'label warn' }, `밀린 할 일 ${day.overdue.length}개`), h('ul', { class: 'tasks' }, day.overdue.map((t) => taskLine(t, { onLog: openLog })))),
       h('form', { class: 'add', onsubmit: submitter(async (d, f) => { await api('/tasks', { ...d, due_date: date }); f.reset(); toast('할 일을 추가했습니다'); render(); }) },
@@ -395,8 +395,12 @@ async function dayView({ date, metric }) {
         l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점: ' + l.blocked_reason)))) : h('p', { class: 'muted' }, allTasks.length ? '아직 실행 기록이 없습니다. 위 할 일의 「기록」 버튼을 눌러 남겨 보세요.' : '아직 실행 기록이 없습니다.'),
       allTasks.length ? h('div', { class: 'do-log', hidden: true }, // 위 할 일 줄의 「기록」 버튼을 누르면 나타난다
         h('form', { class: 'stack', onsubmit: submitter(async (d, f) => {
-          const { task_id, ...rest } = d;
-          await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date }); f.reset(); toast('기록했습니다'); render();
+          const { task_id, mark_done, ...rest } = d;
+          await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date });
+          // 기록하면서 끝났다고 표시하면 기존 완료 처리를 그대로 부른다(이미 완료된 할 일은 건너뜀)
+          const t = allTasks.find((x) => String(x.id) === task_id), finish = mark_done && t && !t.done;
+          if (finish) await api(`/tasks/${task_id}/complete`, { request_key: crypto.randomUUID(), done_date: today() });
+          f.reset(); toast(finish ? '기록하고 완료로 표시했습니다' : '기록했습니다'); render();
         }) },
         field('할 일', h('select', { name: 'task_id', required: true }, allTasks.map((t) => h('option', { value: t.id }, t.title)))),
         h('div', { class: 'grid2' },
@@ -405,6 +409,7 @@ async function dayView({ date, metric }) {
         field('걸린 시간(분) — 시작·종료를 적으면 비워도 됩니다', h('input', { type: 'number', name: 'minutes', min: 1, step: 1 })),
         field('무엇을 했나요', h('input', { name: 'note', maxlength: 1000 })),
         field('막힌 점 (선택)', h('input', { name: 'blocked_reason', maxlength: 500 })),
+        h('label', { class: 'check-line' }, h('input', { type: 'checkbox', name: 'mark_done' }), ' 이 할 일을 끝냈어요 (완료로 표시)'),
         h('div', { class: 'row-between' }, h('button', { type: 'button', class: 'link-btn muted', onclick: (e) => { e.target.closest('.do-log').hidden = true; } }, '닫기'), h('button', { class: 'link-btn' }, '+ 기록 남기기')))) : h('p', { class: 'muted small' }, '할 일을 먼저 추가하면 기록할 수 있습니다.')),
 
     section('03 See · 점검', `${when} 하루 돌아보기`,
