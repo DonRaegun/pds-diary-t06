@@ -1,0 +1,16 @@
+# Render 무료 웹 서비스. 자료는 Turso에 저장 (Render 무료 디스크는 재시작 때 지워짐)
+services:
+  - type: web
+    name: pds-diary
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: TURSO_DATABASE_URL
+        sync: false   # 대시보드에서 직접 입력
+      - key: TURSO_AUTH_TOKEN
+        sync: false

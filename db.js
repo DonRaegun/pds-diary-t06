@@ -1,14 +1,14 @@
 // DB 구조. 날짜(YYYY-MM-DD)는 한국 시간(Asia/Seoul) 기준 달력 날짜, 시각(*_at)은 UTC ISO 문자열.
-import { DatabaseSync } from 'node:sqlite';
+// 저장소: Turso(libSQL). TURSO_DATABASE_URL이 없으면 로컬 파일(file:./data/pds.db)을 쓴다.
+import { createClient } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export function openDb(file = process.env.DB_FILE || './data/pds.db') {
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec(`
+export async function openDb(url = process.env.TURSO_DATABASE_URL || 'file:./data/pds.db', authToken = process.env.TURSO_AUTH_TOKEN) {
+  if (url.startsWith('file:')) mkdirSync(dirname(url.slice(5)), { recursive: true });
+  const client = createClient({ url, authToken });
+  await client.executeMultiple(`
     PRAGMA foreign_keys = ON;
-    PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS plans (
       id INTEGER PRIMARY KEY,
       title TEXT NOT NULL,
@@ -54,7 +54,6 @@ export function openDb(file = process.env.DB_FILE || './data/pds.db') {
       id INTEGER PRIMARY KEY,
       entry_date TEXT NOT NULL UNIQUE,  -- 하루에 일기 한 장
       mood TEXT NOT NULL DEFAULT '',
-      weather TEXT NOT NULL DEFAULT '',
       title TEXT NOT NULL DEFAULT '',
       body TEXT NOT NULL DEFAULT '',
       went_well TEXT NOT NULL DEFAULT '',
@@ -65,5 +64,17 @@ export function openDb(file = process.env.DB_FILE || './data/pds.db') {
     CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_date);
     CREATE INDEX IF NOT EXISTS logs_date ON work_logs(work_date);
   `);
-  return db;
+  // 결과 행을 평범한 객체로 (JSON 내보내기·스프레드에 그대로 쓰도록)
+  const rows = (r) => r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]])));
+  const exec = (sql, args) => client.execute({ sql, args });
+  return {
+    q: (sql) => ({
+      all: async (...args) => rows(await exec(sql, args)),
+      get: async (...args) => rows(await exec(sql, args))[0],
+      run: async (...args) => { const r = await exec(sql, args); return { changes: r.rowsAffected, lastInsertRowid: Number(r.lastInsertRowid) }; },
+    }),
+    // 여러 문장을 한 트랜잭션으로: [[sql, ...args], ...]
+    batch: (stmts) => client.batch(stmts.map(([sql, ...args]) => ({ sql, args })), 'write'),
+    close: () => client.close(),
+  };
 }

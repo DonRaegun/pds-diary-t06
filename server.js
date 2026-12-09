@@ -10,7 +10,6 @@ const now = () => new Date().toISOString();
 export const seoulToday = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(d);
 
 export const MOODS = ['', 'great', 'good', 'soso', 'tired', 'sad'];
-export const WEATHERS = ['', 'sunny', 'cloudy', 'rainy', 'snowy', 'windy'];
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = (msg) => { throw new HttpError(400, msg); };
@@ -34,10 +33,9 @@ function minutes(v, name, min = 0) {
 }
 
 export function createApp(db) {
-  const q = (sql) => db.prepare(sql);
-  const plan = (id) => q('SELECT * FROM plans WHERE id = ?').get(id) ?? (() => { throw new HttpError(404, '없는 계획입니다'); })();
-  const task = (id) => q('SELECT * FROM tasks WHERE id = ?').get(id) ?? (() => { throw new HttpError(404, '없는 할 일입니다'); })();
-  const tx = (fn) => { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  const { q, batch } = db;
+  const plan = async (id) => (await q('SELECT * FROM plans WHERE id = ?').get(id)) ?? (() => { throw new HttpError(404, '없는 계획입니다'); })();
+  const task = async (id) => (await q('SELECT * FROM tasks WHERE id = ?').get(id)) ?? (() => { throw new HttpError(404, '없는 할 일입니다'); })();
 
   function planInput(b) {
     const p = { title: text(b.title, '계획 이름'), goal: text(b.goal, '목표', { required: false, max: 1000 }), start_date: date(b.start_date, '시작일'), end_date: date(b.end_date, '종료일') };
@@ -46,13 +44,13 @@ export function createApp(db) {
   }
 
   // 할 일 목록 + 상태(완료·지연·막힘·실제 분)
-  function tasksWhere(where, ...params) {
+  async function tasksWhere(where, ...params) {
     const today = seoulToday();
-    return q(`SELECT t.*, p.title AS plan_title, c.done_date, c.completed_at,
+    return (await q(`SELECT t.*, p.title AS plan_title, c.done_date, c.completed_at,
                 COALESCE((SELECT SUM(minutes) FROM work_logs w WHERE w.task_id = t.id), 0) AS actual_min,
                 (SELECT COUNT(*) FROM work_logs w WHERE w.task_id = t.id AND w.blocked_reason <> '') AS blocked_count
               FROM tasks t LEFT JOIN completions c ON c.task_id = t.id LEFT JOIN plans p ON p.id = t.plan_id
-              WHERE ${where} ORDER BY t.due_date, t.id`).all(...params).map((t) => ({
+              WHERE ${where} ORDER BY t.due_date, t.id`).all(...params)).map((t) => ({
       ...t,
       done: !!t.done_date,
       delayed: t.done_date ? t.done_date > t.due_date : t.due_date < today,
@@ -80,104 +78,117 @@ export function createApp(db) {
 
   const routes = [
     ['GET', /^\/api\/plans$/, () => q('SELECT * FROM plans ORDER BY start_date DESC, id DESC').all()],
-    ['POST', /^\/api\/plans$/, (_, b) => tx(() => {
+    // 계획과 첫 이력은 한 트랜잭션(batch)으로: 이력은 방금 넣은 계획 id(last_insert_rowid)를 쓴다
+    ['POST', /^\/api\/plans$/, async (_, b) => {
       const p = planInput(b), t = now();
-      const { lastInsertRowid: id } = q('INSERT INTO plans (title, goal, start_date, end_date, created_at, updated_at) VALUES (?,?,?,?,?,?)').run(p.title, p.goal, p.start_date, p.end_date, t, t);
-      q('INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) VALUES (?, NULL, ?, ?, ?)').run(id, JSON.stringify(p), '처음 계획', t);
-      return [201, plan(id)];
-    })],
-    ['GET', /^\/api\/plans\/(\d+)$/, ([id]) => ({
-      ...plan(id),
-      revisions: q('SELECT * FROM plan_revisions WHERE plan_id = ? ORDER BY id').all(id),
-      tasks: tasksOf(id),
-      review: review(tasksOf(id)),
-    })],
-    ['PUT', /^\/api\/plans\/(\d+)$/, ([id], b) => tx(() => {
-      const old = plan(id), p = planInput(b), t = now();
+      const [r] = await batch([
+        ['INSERT INTO plans (title, goal, start_date, end_date, created_at, updated_at) VALUES (?,?,?,?,?,?)', p.title, p.goal, p.start_date, p.end_date, t, t],
+        ['INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) VALUES (last_insert_rowid(), NULL, ?, ?, ?)', JSON.stringify(p), '처음 계획', t],
+      ]);
+      return [201, await plan(Number(r.lastInsertRowid))];
+    }],
+    ['GET', /^\/api\/plans\/(\d+)$/, async ([id]) => {
+      const p = await plan(id), tasks = await tasksOf(id);
+      return { ...p, revisions: await q('SELECT * FROM plan_revisions WHERE plan_id = ? ORDER BY id').all(id), tasks, review: review(tasks) };
+    }],
+    ['PUT', /^\/api\/plans\/(\d+)$/, async ([id], b) => {
+      const old = await plan(id), p = planInput(b), t = now();
       const before = { title: old.title, goal: old.goal, start_date: old.start_date, end_date: old.end_date };
       if (JSON.stringify(before) === JSON.stringify(p)) bad('바뀐 내용이 없습니다');
-      q('UPDATE plans SET title=?, goal=?, start_date=?, end_date=?, updated_at=? WHERE id=?').run(p.title, p.goal, p.start_date, p.end_date, t, id);
-      q('INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) VALUES (?,?,?,?,?)').run(id, JSON.stringify(before), JSON.stringify(p), text(b.reason, '고친 이유', { max: 500 }), t);
+      const reason = text(b.reason, '고친 이유', { max: 500 });
+      await batch([
+        ['UPDATE plans SET title=?, goal=?, start_date=?, end_date=?, updated_at=? WHERE id=?', p.title, p.goal, p.start_date, p.end_date, t, id],
+        ['INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) VALUES (?,?,?,?,?)', id, JSON.stringify(before), JSON.stringify(p), reason, t],
+      ]);
       return plan(id);
-    })],
-    ['POST', /^\/api\/tasks$/, (_, b) => {
+    }],
+    ['POST', /^\/api\/tasks$/, async (_, b) => {
       const due = date(b.due_date, '할 날짜');
-      const planId = b.plan_id ? plan(Number(b.plan_id)).id : null;
-      if (planId) { const p = plan(planId); if (due < p.start_date || due > p.end_date) bad('할 날짜는 고른 계획 기간 안이어야 합니다'); }
-      const r = q('INSERT INTO tasks (plan_id, title, due_date, estimate_min, created_at) VALUES (?,?,?,?,?)').run(planId, text(b.title, '할 일 이름'), due, minutes(b.estimate_min, '예상 시간'), now());
-      return [201, task(r.lastInsertRowid)];
+      const p = b.plan_id ? await plan(Number(b.plan_id)) : null;
+      if (p && (due < p.start_date || due > p.end_date)) bad('할 날짜는 고른 계획 기간 안이어야 합니다');
+      const r = await q('INSERT INTO tasks (plan_id, title, due_date, estimate_min, created_at) VALUES (?,?,?,?,?)').run(p?.id ?? null, text(b.title, '할 일 이름'), due, minutes(b.estimate_min, '예상 시간'), now());
+      return [201, await task(r.lastInsertRowid)];
     }],
     // 하루 일기 한 장: 그날의 계획(할 일)·한 일(실행 기록)·돌아보기
-    ['GET', /^\/api\/days\/([\d-]+)$/, ([d]) => {
+    ['GET', /^\/api\/days\/([\d-]+)$/, async ([d]) => {
       date(d, '날짜');
-      const tasks = tasksOn(d);
+      const tasks = await tasksOn(d);
       return {
         date: d, tasks, review: review(tasks),
-        overdue: d === seoulToday() ? tasksWhere('t.due_date < ? AND c.id IS NULL', d) : [],
-        logs: q('SELECT w.*, t.title AS task_title FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE w.work_date = ? ORDER BY w.id').all(d),
-        entry: q('SELECT * FROM diary_entries WHERE entry_date = ?').get(d) ?? null,
+        overdue: d === seoulToday() ? await tasksWhere('t.due_date < ? AND c.id IS NULL', d) : [],
+        logs: await q('SELECT w.*, t.title AS task_title FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE w.work_date = ? ORDER BY w.id').all(d),
+        entry: (await q('SELECT * FROM diary_entries WHERE entry_date = ?').get(d)) ?? null,
       };
     }],
-    ['GET', /^\/api\/days\/([\d-]+)\/review\/(\w+)$/, ([d, metric]) => {
+    ['GET', /^\/api\/days\/([\d-]+)\/review\/(\w+)$/, async ([d, metric]) => {
       date(d, '날짜');
       if (!METRICS[metric]) throw new HttpError(404, '없는 돌아보기 항목입니다');
-      return tasksOn(d).filter(METRICS[metric]);
+      return (await tasksOn(d)).filter(METRICS[metric]);
     }],
     // 하루 일기 한 장 쓰기/고치기 (같은 날 다시 저장하면 덮어씀)
-    ['PUT', /^\/api\/days\/([\d-]+)\/entry$/, ([d], b) => {
+    ['PUT', /^\/api\/days\/([\d-]+)\/entry$/, async ([d], b) => {
       date(d, '날짜');
-      const mood = b.mood ?? '', weather = b.weather ?? '';
+      const mood = b.mood ?? '';
       if (!MOODS.includes(mood)) bad('기분 값이 올바르지 않습니다');
-      if (!WEATHERS.includes(weather)) bad('날씨 값이 올바르지 않습니다');
       const e = { title: text(b.title, '제목', { required: false, max: 100 }), body: text(b.body, '일기', { required: false, max: 10000 }),
         went_well: text(b.went_well, '잘된 점', { required: false, max: 2000 }), to_change: text(b.to_change, '바꿀 점', { required: false, max: 2000 }) };
       if (!e.title && !e.body && !e.went_well && !e.to_change) bad('일기에 한 글자라도 적어 주세요');
       const t = now();
-      q(`INSERT INTO diary_entries (entry_date, mood, weather, title, body, went_well, to_change, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(entry_date) DO UPDATE SET mood=excluded.mood, weather=excluded.weather, title=excluded.title, body=excluded.body,
+      await q(`INSERT INTO diary_entries (entry_date, mood, title, body, went_well, to_change, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)
+         ON CONFLICT(entry_date) DO UPDATE SET mood=excluded.mood, title=excluded.title, body=excluded.body,
            went_well=excluded.went_well, to_change=excluded.to_change, updated_at=excluded.updated_at`)
-        .run(d, mood, weather, e.title, e.body, e.went_well, e.to_change, t, t);
+        .run(d, mood, e.title, e.body, e.went_well, e.to_change, t, t);
       return q('SELECT * FROM diary_entries WHERE entry_date = ?').get(d);
     }],
+    // 한 해 달력: 달마다 일기 장수와 할 일 완료/전체
+    ['GET', /^\/api\/year\/(\d{4})$/, async ([y]) => {
+      const rows = {};
+      const row = (m) => (rows[m] ??= { month: m, entries: 0, tasks: 0, done: 0 });
+      (await q("SELECT substr(entry_date, 1, 7) m, COUNT(*) n FROM diary_entries WHERE entry_date LIKE ? GROUP BY m").all(y + '-%')).forEach((r) => { row(r.m).entries = r.n; });
+      (await q("SELECT substr(t.due_date, 1, 7) m, COUNT(*) n, COUNT(c.id) d FROM tasks t LEFT JOIN completions c ON c.task_id = t.id WHERE t.due_date LIKE ? GROUP BY m").all(y + '-%'))
+        .forEach((r) => { Object.assign(row(r.m), { tasks: r.n, done: r.d }); });
+      return Object.values(rows).sort((a, b) => a.month.localeCompare(b.month));
+    }],
     // 한 달 일기 목록: 날짜별 일기 요약 + 할 일/완료/기록 수
-    ['GET', /^\/api\/calendar\/(\d{4}-\d{2})$/, ([m]) => {
+    ['GET', /^\/api\/calendar\/(\d{4}-\d{2})$/, async ([m]) => {
       date(m + '-01', '달');
       const rows = {};
       const row = (d) => (rows[d] ??= { date: d, tasks: 0, done: 0, logs: 0, entry: null });
-      const add = (sql, key) => q(sql).all(m + '-%').forEach((r) => { row(r.d)[key] = r.n; });
-      add('SELECT due_date d, COUNT(*) n FROM tasks WHERE due_date LIKE ? GROUP BY d', 'tasks');
-      add('SELECT t.due_date d, COUNT(*) n FROM tasks t JOIN completions c ON c.task_id = t.id WHERE t.due_date LIKE ? GROUP BY d', 'done');
-      add('SELECT work_date d, COUNT(*) n FROM work_logs WHERE work_date LIKE ? GROUP BY d', 'logs');
-      q('SELECT entry_date d, mood, weather, title, substr(body, 1, 120) AS excerpt FROM diary_entries WHERE entry_date LIKE ?').all(m + '-%')
+      const add = async (sql, key) => (await q(sql).all(m + '-%')).forEach((r) => { row(r.d)[key] = r.n; });
+      await add('SELECT due_date d, COUNT(*) n FROM tasks WHERE due_date LIKE ? GROUP BY d', 'tasks');
+      await add('SELECT t.due_date d, COUNT(*) n FROM tasks t JOIN completions c ON c.task_id = t.id WHERE t.due_date LIKE ? GROUP BY d', 'done');
+      await add('SELECT work_date d, COUNT(*) n FROM work_logs WHERE work_date LIKE ? GROUP BY d', 'logs');
+      (await q('SELECT entry_date d, mood, title, substr(body, 1, 120) AS excerpt FROM diary_entries WHERE entry_date LIKE ?').all(m + '-%'))
         .forEach(({ d, ...e }) => { row(d).entry = e; });
       return Object.values(rows).sort((a, b) => b.date.localeCompare(a.date));
     }],
-    ['POST', /^\/api\/tasks\/(\d+)\/logs$/, ([id], b) => {
-      task(id);
-      const r = q('INSERT INTO work_logs (task_id, work_date, minutes, note, blocked_reason, created_at) VALUES (?,?,?,?,?,?)')
+    ['POST', /^\/api\/tasks\/(\d+)\/logs$/, async ([id], b) => {
+      await task(id);
+      const r = await q('INSERT INTO work_logs (task_id, work_date, minutes, note, blocked_reason, created_at) VALUES (?,?,?,?,?,?)')
         .run(id, date(b.work_date, '한 날짜'), minutes(b.minutes, '걸린 시간', 1), text(b.note, '한 일', { required: false, max: 1000 }), text(b.blocked_reason, '막힌 이유', { required: false, max: 500 }), now());
-      return [201, q('SELECT * FROM work_logs WHERE id = ?').get(r.lastInsertRowid)];
+      return [201, await q('SELECT * FROM work_logs WHERE id = ?').get(r.lastInsertRowid)];
     }],
-    ['GET', /^\/api\/tasks\/(\d+)\/logs$/, ([id]) => (task(id), q('SELECT * FROM work_logs WHERE task_id = ? ORDER BY work_date, id').all(id))],
+    ['GET', /^\/api\/tasks\/(\d+)\/logs$/, async ([id]) => (await task(id), q('SELECT * FROM work_logs WHERE task_id = ? ORDER BY work_date, id').all(id))],
     // 완료: 요청 키 + task_id 유일 인덱스로 두 번 눌러도 한 번만 기록
-    ['POST', /^\/api\/tasks\/(\d+)\/complete$/, ([id], b) => {
-      task(id);
+    ['POST', /^\/api\/tasks\/(\d+)\/complete$/, async ([id], b) => {
+      await task(id);
       const key = text(b.request_key, '요청 키', { max: 100 });
-      const r = q('INSERT INTO completions (task_id, request_key, done_date, completed_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING').run(id, key, date(b.done_date ?? seoulToday(), '완료일'), now());
-      const c = q('SELECT * FROM completions WHERE task_id = ?').get(id);
+      const r = await q('INSERT INTO completions (task_id, request_key, done_date, completed_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING').run(id, key, date(b.done_date ?? seoulToday(), '완료일'), now());
+      const c = await q('SELECT * FROM completions WHERE task_id = ?').get(id);
       return r.changes ? [201, { ...c, message: '완료로 바꿨습니다' }] : [200, { ...c, message: '이미 완료로 기록되어 있습니다' }];
     }],
-    ['GET', /^\/api\/plans\/(\d+)\/review\/(\w+)$/, ([id, metric]) => {
-      plan(id);
+    ['GET', /^\/api\/plans\/(\d+)\/review\/(\w+)$/, async ([id, metric]) => {
+      await plan(id);
       if (!METRICS[metric]) throw new HttpError(404, '없는 돌아보기 항목입니다');
-      return tasksOf(id).filter(METRICS[metric]);
+      return (await tasksOf(id)).filter(METRICS[metric]);
     }],
-    ['GET', /^\/api\/export$/, () => {
+    ['GET', /^\/api\/export$/, async () => {
       const all = (t) => q(`SELECT * FROM ${t} ORDER BY id`).all();
+      const plans = await all('plans');
       return { schema: 'pds-schema-v2', exported_at: now(), timezone: 'Asia/Seoul',
-        plans: all('plans'), plan_revisions: all('plan_revisions'), tasks: all('tasks'), work_logs: all('work_logs'),
-        completions: all('completions'), diary_entries: all('diary_entries'),
-        reviews: all('plans').map((p) => ({ plan_id: p.id, ...review(tasksOf(p.id)) })) };
+        plans, plan_revisions: await all('plan_revisions'), tasks: await all('tasks'), work_logs: await all('work_logs'),
+        completions: await all('completions'), diary_entries: await all('diary_entries'),
+        reviews: await Promise.all(plans.map(async (p) => ({ plan_id: p.id, ...review(await tasksOf(p.id)) }))) };
     }],
   ];
 
@@ -200,7 +211,7 @@ export function createApp(db) {
           try { body = raw ? JSON.parse(raw) : {}; } catch { bad('JSON 형식이 잘못되었습니다'); }
           if (!body || typeof body !== 'object') bad('JSON 객체를 보내 주세요');
         }
-        const out = hit[2](hit[1].slice(1), body);
+        const out = await hit[2](hit[1].slice(1), body);
         const [status, data] = Array.isArray(out) && typeof out[0] === 'number' ? out : [200, out];
         const extra = url.pathname === '/api/export' ? { 'Content-Disposition': `attachment; filename="pds-export-${seoulToday()}.json"` } : {};
         return send(status, data, extra);
@@ -210,7 +221,7 @@ export function createApp(db) {
       if (!/^[\w.-]+$/.test(file)) return send(404, { error: '없는 주소입니다' });
       const data = await readFile(join(PUBLIC, file)).catch(() => null);
       if (!data) return send(404, { error: '없는 주소입니다' });
-      res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com", 'X-Content-Type-Options': 'nosniff' });
+      res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com", 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' }); // 고친 화면 파일이 새로고침 때 바로 반영되게
       res.end(data);
     } catch (e) {
       if (e instanceof HttpError) return send(e.status, { error: e.message });
@@ -222,5 +233,5 @@ export function createApp(db) {
 
 if (import.meta.main) {
   const port = Number(process.env.PORT || 3000);
-  createServer(createApp(openDb())).listen(port, () => console.log(`http://localhost:${port}`));
+  createServer(createApp(await openDb())).listen(port, () => console.log(`http://localhost:${port}`));
 }

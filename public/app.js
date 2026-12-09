@@ -1,6 +1,6 @@
 // 화면 글자는 전부 textContent로 넣는다(innerHTML 금지) → 입력한 <script>도 글자 그대로 보임.
 const $ = (s) => document.querySelector(s);
-const book = $('#book');
+const app = $('#app');
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -8,7 +8,7 @@ function h(tag, props = {}, ...kids) {
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (v !== undefined && v !== false && v !== null) el.setAttribute(k, v === true ? '' : v);
   }
-  el.append(...kids.flat().filter((k) => k != null && k !== false && k !== '').map((k) => (k instanceof Node ? k : String(k))));
+  el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false && k !== '').map((k) => (k instanceof Node ? k : String(k))));
   return el;
 }
 
@@ -18,8 +18,8 @@ function toast(msg, ok = true) {
   setTimeout(() => t.remove(), 4000);
 }
 
-async function api(path, body, method = body ? 'POST' : 'GET') {
-  const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+async function api(path, body, method = body ? 'POST' : 'GET', opts = {}) {
+  const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body), ...opts });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
   return data;
@@ -31,17 +31,17 @@ const addDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 const dow = (d) => WEEK[new Date(d + 'T00:00:00Z').getUTCDay()];
 const md = (d) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일`;
+const dayOfYear = (d) => Math.round((Date.parse(d) - Date.parse(d.slice(0, 4) + '-01-01')) / 864e5) + 1;
 const fmtTime = (iso) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
 const formData = (form) => Object.fromEntries(new FormData(form));
 
-const MOODS = { great: ['😄', '최고'], good: ['🙂', '좋음'], soso: ['😐', '보통'], tired: ['😪', '피곤'], sad: ['😢', '우울'] };
-const WEATHERS = { sunny: ['☀️', '맑음'], cloudy: ['☁️', '흐림'], rainy: ['🌧️', '비'], snowy: ['❄️', '눈'], windy: ['🌬️', '바람'] };
+const MOODS = { great: '최고', good: '좋음', soso: '보통', tired: '피곤', sad: '우울' };
 
-// 주소: #day/날짜[/항목] · #archive/YYYY-MM · #plans/ID[/항목]
+// 주소: #day/날짜[/항목] · #plans[/ID|new[/항목]]
 function route() {
   const [view, a = '', b = ''] = location.hash.slice(1).split('/');
-  if (view === 'archive') return { view, month: /^\d{4}-\d{2}$/.test(a) ? a : today().slice(0, 7) };
   if (view === 'plans') return { view, planId: a, metric: b };
+  if (view === 'calendar') return { view, month: /^\d{4}-\d{2}$/.test(a) ? a : (lastDay ?? today()).slice(0, 7) };
   return { view: 'day', date: /^\d{4}-\d{2}-\d{2}$/.test(a) ? a : today(), metric: b };
 }
 
@@ -52,174 +52,440 @@ function submitter(fn) {
   };
 }
 
+/* ───────── 일기 자동 저장 ───────── */
+
+let saveTimer = null;
+const setSaveState = (text) => { const s = document.getElementById('save-state'); if (s) s.textContent = text; };
+async function saveEntry(opts = {}) {
+  clearTimeout(saveTimer); saveTimer = null;
+  const f = document.getElementById('entry');
+  if (!f) return;
+  const d = formData(f); // form="entry"로 묶인 오른쪽 쪽의 잘된 점·바꿀 점도 함께 담긴다
+  const body = { mood: d.mood ?? '', title: d.title ?? '', body: d.body ?? '', went_well: d.went_well ?? '', to_change: d.to_change ?? '' };
+  if (![body.title, body.body, body.went_well, body.to_change].some((v) => v.trim())) return setSaveState('쓰기 시작하면 자동으로 저장됩니다'); // 서버는 빈 일기를 거절
+  setSaveState('저장 중…');
+  try { const e = await api(`/days/${f.dataset.date}/entry`, body, 'PUT', opts); setSaveState('저장됨 · ' + fmtTime(e.updated_at)); }
+  catch (err) { setSaveState('저장하지 못했습니다'); toast(err.message, false); }
+}
+document.addEventListener('input', (e) => {
+  if (e.target.form?.id !== 'entry') return;
+  setSaveState('입력 중…');
+  clearTimeout(saveTimer); saveTimer = setTimeout(saveEntry, 800);
+});
+addEventListener('pagehide', () => { if (saveTimer) saveEntry({ keepalive: true }); });
+
+// 책갈피 아이콘(선 그림)
+function icon(d) {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
+  p.setAttribute('d', d); s.append(p);
+  return s;
+}
+const ICONS = {
+  day: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  plans: 'M10 6h10M10 12h10M10 18h10M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17',
+};
+
+const page = (side, body, folio) => h('section', { class: 'page ' + side }, h('div', { class: 'page-body' }, body), folio && h('p', { class: 'folio' }, folio));
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce), (max-width: 900px)').matches;
+
+// 책장 넘기기: 종이를 세로 띠 10개로 나눠, 바깥 모서리부터 들리며 휘어져 넘어가게 한다(GPT 제안 바탕)
+const STRIPS = 10, FLIP_MS = 1000, MAX_BEND = 65 * Math.PI / 180;
+// 애니메이션용 복제본: 진짜 화면과 id·양식이 겹치지 않게 끊는다
+function inertClone(source) {
+  const clone = source.cloneNode(true);
+  for (const el of [clone, ...clone.querySelectorAll('*')]) {
+    el.removeAttribute('id');
+    // 복제한 라디오가 진짜 일기 양식의 기분 선택을 바꾸지 않도록 양식 연결을 끊는다
+    if (el.matches('input, select, textarea')) { el.removeAttribute('name'); el.removeAttribute('form'); }
+  }
+  clone.inert = true;
+  return clone;
+}
+function flipFace(source, cls, cropX, W, H, carry = true) {
+  const clone = inertClone(source);
+  if (!carry) clone.querySelector('.page-ribbon')?.remove(); // 리본을 싣고 가지 않는 장이면 복제본에서 뺀다
+  clone.style.width = W + 'px'; clone.style.height = H + 'px'; clone.style.left = -cropX + 'px';
+  const face = h('div', { class: 'flip-face ' + cls });
+  face.append(clone);
+  return face;
+}
+async function flip(spread, oldL, oldR, newL, newR, next, sheets = 1, ms = FLIP_MS, carry = false) {
+  // 넘어가는 종이 밑에 깔릴 쪽: 다음 = 옛 왼쪽 | 새 오른쪽, 이전 = 새 왼쪽 | 옛 오른쪽
+  spread.replaceChildren(next ? oldL : newL, next ? newR : oldR);
+  const under = next ? newR : newL; // 넘어가는 종이와 같은 자리
+  const r = under.getBoundingClientRect(), s = spread.getBoundingClientRect();
+  const W = r.width, H = r.height, sw = W / STRIPS, dir = next ? 1 : -1;
+  if (!W || !H) return spread.replaceChildren(newL, newR);
+  const front = next ? oldR : oldL, back = next ? newL : newR;
+  const spine = (next ? r.left : r.right) - s.left;
+  const shadow = h('div', { class: 'flip-shadow' });
+  Object.assign(shadow.style, { left: spine - W * 0.9 + 'px', top: r.top - s.top + H * 0.02 + 'px', width: W * 1.8 + 'px', height: H * 0.98 + 'px' });
+  // 여러 장을 넘길 때: 맨 앞 장(휘는 종이)이 먼저 가고 빈 종이들이 GAP ms씩 늦게 따라온다.
+  // 새 왼쪽 쪽은 마지막에 내려앉는 종이의 뒷면에 붙인다(실제 책처럼 맨 뒤 장이 맨 위에 덮인다).
+  const GAP = 40, extra = sheets - 1, dur = ms - extra * GAP;
+  const blank = () => h('div', { class: 'flip-face sheet-blank' });
+  const followers = Array.from({ length: extra }, (_, k) => {
+    const last = k === extra - 1;
+    const sheet = h('div', { class: 'flip-sheet' }, blank(), last ? flipFace(back, 'flip-back', 0, W, H, carry) : h('div', { class: 'flip-face flip-back sheet-blank' }));
+    Object.assign(sheet.style, { width: W + 'px', height: H + 'px', left: (next ? spine : spine - W) + 'px', top: r.top - s.top + 'px', transformOrigin: next ? 'left center' : 'right center' });
+    return sheet;
+  });
+  const strips = Array.from({ length: STRIPS }, (_, i) => {
+    const strip = h('div', { class: 'flip-strip' },
+      flipFace(front, 'flip-front', next ? i * sw : W - (i + 1) * sw, W, H, carry),
+      extra ? h('div', { class: 'flip-face flip-back sheet-blank' }) // 뒤따르는 종이가 있으면 맨 앞 장의 뒷면은 빈 종이
+        : flipFace(back, 'flip-back', next ? W - (i + 1) * sw : i * sw, W, H, carry)); // 뒷면은 거울처럼 반대 순서로 자른다
+    Object.assign(strip.style, { width: sw + 1 + 'px', height: H + 'px', left: (next ? spine : spine - sw) + 'px', top: r.top - s.top + 'px', transformOrigin: next ? 'left center' : 'right center' });
+    return strip;
+  });
+  const layer = h('div', { class: 'flip-layer', 'aria-hidden': true }, shadow, followers.reverse(), strips);
+  followers.reverse();
+  spread.append(layer);
+
+  const ease = (t) => Math.PI * (1 - Math.cos(Math.PI * t)) / 2;
+  const draw = (ms) => {
+    const t = Math.min(ms / dur, 1);
+    followers.forEach((sheet, k) => {
+      // 놓여 있을 땐 맨 앞 장 밑(-z), 넘어간 뒤엔 뒤에 온 종이일수록 위(+z)로 쌓이게 회전과 함께 z를 둔다
+      const a = ease(Math.min(Math.max((ms - (k + 1) * GAP) / dur, 0), 1));
+      sheet.style.transform = `rotateY(${-dir * a}rad) translateZ(${-(k + 1) * 0.6}px)`;
+      sheet.style.setProperty('--flip-shade', (0.12 * Math.abs(Math.sin(a))).toFixed(3));
+    });
+    const base = Math.PI * (1 - Math.cos(Math.PI * t)) / 2;  // easeInOutSine으로 0→180도
+    const bendT = Math.sin(Math.PI * t) ** 2;                // 처음·끝은 평평, 중간에 가장 많이 휨
+    let x = 0, z = 0;
+    strips.forEach((strip, i) => {
+      const u = (i + 0.5) / STRIPS;                          // 책등 0 → 바깥 모서리 1
+      const a = Math.min(Math.PI, base + MAX_BEND * bendT * u ** 1.7); // 바깥 띠일수록 먼저 들린다
+      strip.style.transform = `translate3d(${dir * x}px,0,${z}px) rotateY(${-dir * a}rad)`; // 앞 띠 끝에 이어 붙임
+      strip.style.setProperty('--flip-shade', (0.14 * Math.abs(Math.sin(a)) + 0.06 * bendT * u).toFixed(3));
+      x += sw * Math.cos(a); z += sw * Math.sin(a);
+    });
+    shadow.style.opacity = (0.65 * Math.sin(Math.PI * t) ** 1.5).toFixed(3);
+  };
+  draw(0);
+  const total = dur + extra * GAP, ctl = drag; // 모서리를 끌고 있으면 손 위치가 진행도를 정한다
+  const done = await new Promise((resolve) => {
+    let over = false, guard;
+    const finish = (ok) => { if (!over) { over = true; clearTimeout(guard); resolve(ok); } };
+    const play = (from, to, len) => { // from→to(0~1)로 len ms 동안 재생
+      const start = performance.now();
+      const frame = (now) => {
+        if (over) return;
+        const k = Math.min((now - start) / len, 1), p = from + (to - from) * k;
+        draw(p * total);
+        k < 1 ? requestAnimationFrame(frame) : finish(to === 1);
+      };
+      requestAnimationFrame(frame);
+      guard = setTimeout(() => { draw(to * total); finish(to === 1); }, len + 400); // 탭이 가려져 프레임이 멈춰도 갇히지 않게
+    };
+    if (!ctl) return play(0, 1, total);
+    const follow = () => {
+      if (over) return;
+      if (!ctl.released) { draw(ctl.t * total); return requestAnimationFrame(follow); }
+      const to = ctl.t > 0.35 ? 1 : 0; // 1/3 넘게 끌었으면 넘기고, 아니면 제자리로
+      play(ctl.t, to, Math.max(Math.abs(to - ctl.t) * total, 120));
+    };
+    requestAnimationFrame(follow);
+  });
+  if (ctl) drag = null;
+  spread.replaceChildren(done ? newL : oldL, done ? newR : oldR);
+  return done;
+}
+
+// 표지 넘김: 닫힌 책(오른쪽 반)의 표지가 책등을 축으로 왼쪽으로 열린다.
+// 표지 뒷면에는 펼친 책 왼쪽 절반의 복제본을 붙여, 내려앉는 순간 진짜 화면과 그대로 이어진다(GPT 제안).
+function openBook(book) {
+  const copy = inertClone(book);
+  copy.classList.add('cover-copy');
+  copy.style.width = book.offsetWidth + 'px'; copy.style.height = book.offsetHeight + 'px';
+  const back = h('div', { class: 'cover-back' });
+  back.append(copy);
+  const cover = h('div', { class: 'cover', 'aria-hidden': true },
+    h('div', { class: 'cover-front' }, h('b', {}, 'PDS Diary'), h('small', {}, today().slice(0, 4))), back);
+  book.append(cover);
+  book.classList.add('opening');
+  return new Promise((done) => {
+    const end = () => { if (!cover.isConnected) return; cover.remove(); book.classList.remove('opening'); done(); };
+    cover.addEventListener('animationend', (e) => e.target === cover && end());
+    setTimeout(end, 1900); // 애니메이션 이벤트가 안 와도 끝낸다
+  });
+}
+
+let quiet = false, prevHash = location.hash;
+let lastStack = null;
+// 종이 단면(GPT 제안): 옆면과 밑단을 하나의 윤곽으로 그린다. 옆 두께 L/R → 밑단 0.85배+1px,
+// 바깥 모서리는 둥글게 돌아 밑단으로 이어지고, 책등 쪽 44px 구간에서 곡선으로 3px까지 얇아진다.
+// 종이 결은 같은 윤곽을 안쪽으로 겹겹이 그린 선이라 모서리에서 세로줄이 가로줄로 자연스럽게 돈다.
+const SVGNS = 'http://www.w3.org/2000/svg', PAD = 24;
+function stackSide(W, H, T, q, right, c) { // c = 책등에서 양쪽이 만나는 밑단 두께
+  const M = W / 2, b = (0.85 * T + 1) * q, rr = 1 + 4 * q, s = right ? 1 : -1;
+  const x = PAD + (right ? W + T * q : -T * q), cx = PAD + M, y = H + b, inner = cx + s * 60; // 책등에서 바깥쪽으로 60px 구간에서 완만하게
+  const edge = PAD + (right ? W : 0), top = Math.min(Math.max(4 + 1.6 * T * q, 10 * q), 28); // GPT: 10~28px로 묶어 두꺼운 쪽이 벌어져 보이지 않게 // 위쪽은 쪽 모서리 밑에서 곡선으로 부드럽게 빠져나온다
+  return `M${cx} 2 L${edge - s * 6} 2 Q${x} 2 ${x} ${top} L${x} ${y - rr} Q${x} ${y} ${x - s * rr} ${y} ` +
+    `L${inner} ${y} C${inner - s * 30} ${y} ${cx + s * 22} ${H + c * q} ${cx} ${H + c * q} Z`;
+}
+function drawStack(svg, spread, [L, R]) {
+  const W = spread.offsetWidth, H = spread.offsetHeight;
+  if (!W || !H) return;
+  Object.assign(svg.style, { left: spread.offsetLeft - PAD + 'px', top: spread.offsetTop + 'px', width: W + 2 * PAD + 'px', height: H + PAD + 'px' });
+  svg.setAttribute('viewBox', `0 0 ${W + 2 * PAD} ${H + PAD}`);
+  const path = (d, cls) => { const p = document.createElementNS(SVGNS, 'path'); p.setAttribute('d', d); p.setAttribute('class', cls); return p; };
+  const kids = [], c = 0.75 * (0.85 * (L + R) / 2 + 1); // 양쪽이 같은 높이에서 만나 책등에 틈·계단이 없다
+  for (const [T, right] of [[L, false], [R, true]]) {
+    kids.push(path(stackSide(W, H, T, 1, right, c), 'stack-fill'));
+    const n = Math.max(2, Math.round(T / 1.8));
+    for (let k = 1; k < n; k++) kids.push(path(stackSide(W, H, T, k / n, right, c), 'stack-line'));
+    kids.push(path(stackSide(W, H, T, 1, right, c), 'stack-rim'));
+  }
+  svg.replaceChildren(...kids);
+}
+function animateStack(svg, spread, from, to, ms) { // 넘기는 시간 동안 두께가 조금씩 옮겨 간다
+  const start = performance.now();
+  const step = (now) => {
+    const k = Math.min((now - start) / ms, 1), e = k * k * (3 - 2 * k);
+    if (!svg.isConnected) return;
+    drawStack(svg, spread, [0, 1].map((i) => from[i] + (to[i] - from[i]) * e));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+addEventListener('resize', () => { const svg = app.querySelector('.stack-edge'), sp = app.querySelector('.spread'); if (svg && sp && lastStack) drawStack(svg, sp, lastStack); });
+let lastDay = null, lastView = null, lastMonth = null, lastRibbon = null, drag = null, turning = Promise.resolve();
 async function render() {
+  await turning; // 넘기는 중에 또 누르면 넘김이 끝난 뒤 차례로 처리
+  if (saveTimer) await saveEntry(); // 다른 날로 넘기기 전에 쓰던 일기부터 저장
   const r = route();
-  document.querySelectorAll('.tabs [data-view]').forEach((a) => a.classList.toggle('on', a.dataset.view === r.view));
+  const still = quiet; quiet = false; // 끌다 되돌린 직후엔 넘김 없이 다시 그린다
   try {
-    const [left, right] = r.view === 'archive' ? await archiveView(r) : r.view === 'plans' ? await plansView(r) : await dayView(r);
-    book.replaceChildren(h('section', { class: 'page left' }, left), h('div', { class: 'spine', 'aria-hidden': true }), h('section', { class: 'page right' }, right));
+    const { left, right, folio } = r.view === 'plans' ? await plansView(r) : r.view === 'calendar' ? await calendarView(r) : await dayView(r);
+    const newL = page('left', left, folio?.[0]), newR = page('right', right, folio?.[1]);
+    // 오늘 쪽에는 리본이 종이 위에 놓여 있다: 쪽의 일부라 넘길 때 종이와 함께 넘어간다
+    // 리본은 종이의 일부로 그린다(GPT 제안): 오늘 = 오른쪽 쪽 위에 몸통+아래 끝, 미래(달력·계획 포함) = 왼쪽 쪽 밑으로 끝만,
+    // 과거 = 오른쪽 쪽 밑으로 끝만. 그래서 리본이 넘어가는 종이에 실려 함께 넘어가고, 끊기거나 바닥을 미끄러지지 않는다.
+    const ribbonAt = r.view !== 'day' ? 'future' : r.date === today() ? 'today' : r.date > today() ? 'future' : 'past';
+    (ribbonAt === 'future' ? newL : newR).append(h('a', { class: 'page-ribbon ' + ribbonAt, href: '#day/' + today(), 'aria-label': '오늘 일기로', title: '오늘로 이동' }, h('span', { class: 'ribbon-tip' }, '오늘로')));
+    // 리본이 책등 반대편으로 옮겨 갈 때만 넘어가는 종이가 리본을 싣고 간다(아니면 리본은 더 깊은 쪽에 그대로)
+    const carry = lastRibbon !== null && (lastRibbon === 'future') !== (ribbonAt === 'future');
+    lastRibbon = ribbonAt;
+    if (r.view !== 'plans') { // 끌어 넘길 수 있는 모서리 (키보드는 날짜 줄·화살표로 이동)
+      newL.append(h('i', { class: 'corner prev', title: '끌어서 이전 쪽으로', 'aria-hidden': true }));
+      newR.append(h('i', { class: 'corner next', title: '끌어서 다음 쪽으로', 'aria-hidden': true }));
+    }
+    const oldSpread = app.querySelector('.spread');
+    const oldL = oldSpread?.querySelector(':scope > .page.left'), oldR = oldSpread?.querySelector(':scope > .page.right');
+    const prevDay = lastDay, prevView = lastView, prevMonth = lastMonth;
+    if (r.view === 'calendar') lastMonth = r.month;
+    if (r.view === 'day') lastDay = r.date; // 달력·일기 책갈피가 마지막으로 본 날을 기억
+    lastView = r.view;
+    const spread = h('div', { class: 'spread' });
+    // 종이 단면 두께: 한 해 중 지금 쪽의 위치만큼 왼쪽(넘긴 쪽)이 두꺼워지고 오른쪽이 얇아진다
+    // 책 구성 = 책갈피 순서: 앞쪽 일기(4~38%, 날짜 순) → 가운데 달력(50%) → 맨 뒤 계획(94%)
+    // 일기는 늘 왼쪽이 얇고 오른쪽이 두껍다, 달력은 양쪽 비슷, 계획은 왼쪽이 두껍다
+    const f = r.view === 'calendar' ? 0.5 : r.view === 'plans' ? 0.94 : 0.04 + 0.34 * (dayOfYear(r.date) - 1) / 364, stack = [Math.round(3 + 15 * f), Math.round(3 + 15 * (1 - f))];
+    const book = h('div', { class: 'book' });
+    const edge = document.createElementNS(SVGNS, 'svg');
+    edge.setAttribute('class', 'stack-edge'); edge.setAttribute('aria-hidden', 'true');
+    book.append(edge, 
+      h('nav', { class: 'bookmarks', 'aria-label': '책갈피' }, [['day', '일기', '#day/' + (lastDay ?? today())], ['calendar', '달력', '#calendar'], ['plans', '계획', '#plans']].map(([k, label, href]) =>
+        h('a', { href, class: k === r.view ? 'on' : '', 'aria-current': k === r.view ? 'page' : null }, icon(ICONS[k]), h('span', {}, label)))),
+      spread);
+    app.replaceChildren(book);
+    const prevStack = lastStack ?? stack;
+    lastStack = stack;
+    // 책갈피로 다른 곳을 펼치거나 다른 날짜로 갈 때 책장을 넘긴다(책갈피 순서·날짜 순서대로 방향)
+    const order = ['day', 'calendar', 'plans']; // 책 속 위치 순서 = 책갈피 순서
+    const next = prevView !== r.view ? order.indexOf(r.view) > order.indexOf(prevView) : r.view === 'calendar' ? r.month > prevMonth : r.date > prevDay;
+    const turned = prevView !== r.view || (r.view === 'day' && prevDay !== r.date) || (r.view === 'calendar' && prevMonth !== r.month);
+    if (oldL && oldR && turned && !still && !reduceMotion()) {
+      // 하루 = 1장 0.5초, 며칠·한 주 = 2장 0.65초, 책갈피 = 5장 0.8초 (자주 넘기므로 짧게)
+      const gap = prevView !== r.view ? 2 : r.view === 'day' && Math.abs((new Date(r.date) - new Date(prevDay)) / 864e5) > 1 ? 1 : 0;
+      const ms = [500, 650, 800][gap];
+      book.style.setProperty('--turn-ms', ms + 'ms');
+      animateStack(edge, spread, prevStack, stack, ms);
+      const from = prevHash;
+      turning = flip(spread, oldL, oldR, newL, newR, next, [1, 2, 5][gap], ms, carry).then((ok) => {
+        if (!ok) { quiet = true; location.replace(from); } // 끌다 놓아 되돌아갔으면 주소도 원래 쪽으로(넘김 없이)
+      });
+    } else { drag = null; spread.replaceChildren(newL, newR); drawStack(edge, spread, stack); }
+    // 이 탭에서 처음 들어왔을 때만: 닫힌 다이어리 표지가 열리며 펼쳐진다 (새로고침 때는 생략)
+    if (!sessionStorage.getItem('opened')) {
+      sessionStorage.setItem('opened', '1');
+      if (!reduceMotion()) turning = openBook(app.querySelector('.book'));
+    }
   } catch (err) {
-    book.replaceChildren(h('section', { class: 'page left' }, h('div', { class: 'error' }, h('p', {}, '화면을 불러오지 못했습니다: ' + err.message), h('button', { class: 'stamp', onclick: render }, '다시 시도'))));
+    app.replaceChildren(h('div', { class: 'book' }, h('div', { class: 'spread' }, page('left', [h('p', { class: 'error' }, '화면을 불러오지 못했습니다: ' + err.message), h('button', { class: 'btn', onclick: render }, '다시 시도')]), page('right', []))));
   }
 }
 
 const field = (label, input, cls = '') => h('label', { class: 'field ' + cls }, h('span', {}, label), input);
-const chooser = (name, options, value, formId) => h('div', { class: 'chooser', role: 'radiogroup', 'aria-label': name === 'mood' ? '오늘 기분' : '오늘 날씨' },
-  Object.entries(options).map(([k, [icon, label]]) => h('label', { class: 'chip', title: label },
-    h('input', { type: 'radio', name, value: k, checked: value === k, form: formId }), h('span', { class: 'icon' }, icon), h('small', {}, label))));
+const section = (kicker, title, ...body) => h('section', { class: 'part' }, h('h3', {}, h('span', { class: 'kicker' }, kicker), title), body);
+const pills = (name, label, options, value) => h('fieldset', { class: 'pills' }, h('legend', {}, label),
+  Object.entries(options).map(([k, text]) => h('label', {}, h('input', { type: 'radio', name, value: k, checked: value === k, form: 'entry' }), h('span', {}, text))));
 
-/* ───────── 오늘: 왼쪽 = 일기, 오른쪽 = Plan·Do·See ───────── */
+/* ───────── 일기: 왼쪽 = 일기, 오른쪽 = Plan·Do·See ───────── */
 
-async function dayView({ date, metric }) {
-  const [day, plans] = await Promise.all([api('/days/' + date), api('/plans')]);
-  const e = day.entry ?? {};
-  const activePlans = plans.filter((p) => p.start_date <= date && date <= p.end_date);
-
-  const left = [
-    h('header', { class: 'date-head' },
-      h('a', { class: 'turn', href: '#day/' + addDays(date, -1), 'aria-label': '전날 일기' }, '‹'),
-      h('div', {}, h('p', { class: 'year' }, date.slice(0, 4)), h('h2', {}, md(date), h('span', { class: 'dow' }, ` ${dow(date)}요일`))),
-      h('a', { class: 'turn', href: '#day/' + addDays(date, 1), 'aria-label': '다음날 일기' }, '›')),
-    date !== today() && h('p', { class: 'center' }, h('a', { href: '#day/' + today() }, '오늘 일기로 돌아가기')),
-    h('form', { id: 'entry', class: 'entry', onsubmit: submitter(async (d) => {
-      await api(`/days/${date}/entry`, { mood: d.mood ?? '', weather: d.weather ?? '', title: d.title, body: d.body, went_well: d.went_well, to_change: d.to_change }, 'PUT');
-      toast('일기를 저장했습니다'); render();
-    }) },
-    h('div', { class: 'moodline' }, h('span', { class: 'hand-label' }, '날씨'), chooser('weather', WEATHERS, e.weather, 'entry')),
-    h('div', { class: 'moodline' }, h('span', { class: 'hand-label' }, '기분'), chooser('mood', MOODS, e.mood, 'entry')),
-    h('input', { class: 'title-line', name: 'title', maxlength: 100, value: e.title ?? '', placeholder: '오늘의 제목', 'aria-label': '일기 제목' }),
-    h('textarea', { class: 'ruled', name: 'body', maxlength: 10000, rows: 12, placeholder: '오늘 있었던 일을 자유롭게 적어 보세요…', 'aria-label': '일기 본문' }, e.body ?? ''),
-    h('div', { class: 'entry-foot' },
-      e.updated_at && h('small', {}, '마지막 저장 ' + fmtTime(e.updated_at)),
-      h('button', { class: 'stamp' }, day.entry ? '일기 고쳐 저장' : '일기 저장'))),
-  ];
-
-  const openTasks = [...day.tasks, ...day.overdue].filter((t) => !t.done);
-  const right = [
-    h('h2', { class: 'page-title' }, '오늘의 계획과 기록'),
-    activePlans.length > 0 && h('p', { class: 'small' }, '진행 중인 계획 · ', activePlans.map((p) => h('a', { class: 'tag', href: '#plans/' + p.id }, p.title))),
-
-    h('section', { class: 'block' },
-      h('h3', {}, h('mark', {}, 'Plan'), ' 할 일'),
-      day.tasks.length ? h('ul', { class: 'checklist' }, day.tasks.map(taskLine)) : h('p', { class: 'empty' }, '아직 적은 할 일이 없어요.'),
-      day.overdue.length > 0 && h('div', { class: 'overdue' }, h('p', { class: 'small' }, `지난 날 밀린 일 ${day.overdue.length}개`), h('ul', { class: 'checklist' }, day.overdue.map(taskLine))),
-      h('form', { class: 'addline', onsubmit: submitter(async (d, f) => {
-        await api('/tasks', { ...d, due_date: date }); f.reset(); toast('할 일을 적었습니다'); render();
-      }) },
-      h('input', { name: 'title', required: true, maxlength: 200, placeholder: '+ 할 일 적기', 'aria-label': '할 일' }),
-      h('input', { type: 'number', name: 'estimate_min', required: true, min: 0, step: 1, value: 30, class: 'min', 'aria-label': '예상 시간(분)' }), h('span', { class: 'unit' }, '분'),
-      activePlans.length > 0 && h('select', { name: 'plan_id', 'aria-label': '묶을 계획' }, h('option', { value: '' }, '계획 없음'), activePlans.map((p) => h('option', { value: p.id }, p.title))),
-      h('button', { class: 'pen', 'aria-label': '할 일 추가' }, '적기'))),
-
-    h('section', { class: 'block' },
-      h('h3', {}, h('mark', {}, 'Do'), ' 실제로 한 일'),
-      day.logs.length ? h('ul', { class: 'timeline' }, day.logs.map((l) => h('li', {},
-        h('b', {}, l.task_title), h('span', { class: 'mins' }, `${l.minutes}분`),
-        l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점 · ' + l.blocked_reason)))) : h('p', { class: 'empty' }, '한 일을 남기면 여기에 쌓여요.'),
-      openTasks.length + day.tasks.length > 0 && h('details', { class: 'logbox' }, h('summary', {}, '+ 한 일 남기기'),
-        h('form', { onsubmit: submitter(async (d, f) => {
-          const { task_id, ...rest } = d;
-          await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date }); f.reset(); toast('한 일을 남겼습니다'); render();
-        }) },
-        h('div', { class: 'row' },
-          field('어떤 할 일', h('select', { name: 'task_id', required: true }, [...day.tasks, ...day.overdue].map((t) => h('option', { value: t.id }, t.title))), 'grow'),
-          field('걸린 시간(분)', h('input', { type: 'number', name: 'minutes', required: true, min: 1, step: 1 }), 'narrow')),
-        field('무엇을 했나요', h('input', { name: 'note', maxlength: 1000 })),
-        field('막힌 점 (있으면)', h('input', { name: 'blocked_reason', maxlength: 500 })),
-        h('button', { class: 'stamp' }, '남기기')))),
-
-    h('section', { class: 'block' },
-      h('h3', {}, h('mark', {}, 'See'), ' 돌아보기'),
-      stats(day.review, `#day/${date}`, metric),
-      metric in LABELS ? await evidence(`/days/${date}/review/${metric}`, metric) : null,
-      field('잘된 점', h('textarea', { class: 'ruled short', name: 'went_well', form: 'entry', maxlength: 2000 }, e.went_well ?? '')),
-      field('다음에 바꿀 점', h('textarea', { class: 'ruled short', name: 'to_change', form: 'entry', maxlength: 2000 }, e.to_change ?? '')),
-      h('p', { class: 'small' }, '돌아보기는 왼쪽 「일기 저장」을 누를 때 함께 저장됩니다.'),
-      h('button', { class: 'stamp', form: 'entry' }, '돌아보기까지 저장')),
-  ];
-  return [left, right];
+async function weekStrip(date) {
+  const start = addDays(date, -new Date(date + 'T00:00:00Z').getUTCDay());
+  const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  const months = [...new Set(days.map((d) => d.slice(0, 7)))];
+  const by = Object.fromEntries((await Promise.all(months.map((m) => api('/calendar/' + m)))).flat().map((r) => [r.date, r]));
+  return h('nav', { class: 'week', 'aria-label': '이번 주' },
+    h('a', { class: 'arrow', href: '#day/' + addDays(date, -7), 'aria-label': '지난주' }, '‹'),
+    days.map((d) => {
+      const r = by[d];
+      return h('a', { href: '#day/' + d, class: ['wk', d === date && 'sel', d === today() && 'today'].filter(Boolean).join(' '), 'aria-current': d === date ? 'date' : null,
+        'aria-label': md(d) + (r?.entry ? ' · 일기 있음' : '') + (r?.tasks ? ` · 할 일 ${r.done}/${r.tasks}` : '') },
+      h('small', {}, dow(d)), h('b', {}, Number(d.slice(8))), h('i', { class: r?.entry ? 'dot on' : r?.tasks ? 'dot' : 'dot none' }));
+    }),
+    h('a', { class: 'arrow', href: '#day/' + addDays(date, 7), 'aria-label': '다음 주' }, '›'));
 }
 
-function badges(t) {
-  return [t.plan_title && h('span', { class: 'tag' }, t.plan_title),
-    t.delayed && h('span', { class: 'tag late' }, `지연 · 마감 ${md(t.due_date)}`), t.blocked && h('span', { class: 'tag block' }, '막힘')];
+async function dayView({ date, metric }) {
+  const [day, plans, top] = await Promise.all([api('/days/' + date), api('/plans'), weekStrip(date)]);
+  const e = day.entry ?? {};
+  const activePlans = plans.filter((p) => p.start_date <= date && date <= p.end_date);
+  const allTasks = [...day.tasks, ...day.overdue];
+
+  const left = [
+    top, // 한 주 날짜 줄: 종이와 함께 넘어가도록 왼쪽 쪽 맨 위에
+    h('header', { class: 'page-head' }, h('h1', {}, `${md(date)} ${dow(date)}요일`)),
+    h('form', { id: 'entry', class: 'entry', 'data-date': date, onsubmit: (ev) => { ev.preventDefault(); saveEntry(); } },
+    h('div', { class: 'meta' }, pills('mood', '기분', MOODS, e.mood)),
+    h('input', { class: 'entry-title', name: 'title', maxlength: 100, value: e.title ?? '', placeholder: '제목', 'aria-label': '일기 제목' }),
+    h('textarea', { class: 'entry-body', name: 'body', maxlength: 10000, rows: 14, placeholder: '오늘 있었던 일을 적어 보세요. 쓰는 대로 저장됩니다.', 'aria-label': '일기 본문' }, e.body ?? '')),
+  ];
+  left.push(h('p', { id: 'save-state', class: 'save-state', role: 'status' }, e.updated_at ? '저장됨 · ' + fmtTime(e.updated_at) : '쓰기 시작하면 자동으로 저장됩니다'));
+
+  const right = [
+    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, 'Plan · Do · See'), h('h2', {}, '오늘의 계획과 기록'),
+      activePlans.length > 0 && h('p', { class: 'muted small' }, '진행 중인 계획 ', activePlans.map((p) => h('a', { class: 'chip', href: '#plans/' + p.id }, p.title)))),
+
+    section('Plan', `할 일 ${day.tasks.filter((t) => t.done).length}/${day.tasks.length}`,
+      day.tasks.length ? h('ul', { class: 'tasks' }, day.tasks.map(taskLine)) : h('p', { class: 'muted' }, '이날 할 일이 없습니다.'),
+      day.overdue.length > 0 && h('details', { class: 'overdue' }, h('summary', { class: 'label warn' }, `밀린 할 일 ${day.overdue.length}개`), h('ul', { class: 'tasks' }, day.overdue.map(taskLine))),
+      h('form', { class: 'add', onsubmit: submitter(async (d, f) => { await api('/tasks', { ...d, due_date: date }); f.reset(); toast('할 일을 추가했습니다'); render(); }) },
+        h('input', { name: 'title', required: true, maxlength: 200, placeholder: '+ 할 일 추가', 'aria-label': '할 일' }),
+        h('button', { class: 'link-btn' }, '추가'),
+        // 예상 시간·계획은 할 일을 적기 시작할 때만 펼친다
+        h('div', { class: 'add-extra' },
+          h('label', {}, '예상 ', h('input', { type: 'number', name: 'estimate_min', required: true, min: 0, step: 1, value: 30, class: 'min', 'aria-label': '예상 시간(분)' }), '분'),
+          activePlans.length > 0 && h('select', { name: 'plan_id', 'aria-label': '계획' }, h('option', { value: '' }, '계획 없음'), activePlans.map((p) => h('option', { value: p.id }, p.title)))))),
+
+    section('Do', `한 일 ${day.logs.reduce((s, l) => s + l.minutes, 0)}분`,
+      day.logs.length ? h('ul', { class: 'logs' }, day.logs.map((l) => h('li', {},
+        h('div', { class: 'row-between' }, h('b', {}, l.task_title), h('span', { class: 'muted small' }, `${l.minutes}분`)),
+        l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점: ' + l.blocked_reason)))) : h('p', { class: 'muted' }, '기록한 일이 없습니다.'),
+      allTasks.length ? h('details', { class: 'more' }, h('summary', {}, '한 일 기록하기'),
+        h('form', { class: 'stack', onsubmit: submitter(async (d, f) => {
+          const { task_id, ...rest } = d;
+          await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date }); f.reset(); toast('기록했습니다'); render();
+        }) },
+        h('div', { class: 'grid2' },
+          field('할 일', h('select', { name: 'task_id', required: true }, allTasks.map((t) => h('option', { value: t.id }, t.title)))),
+          field('걸린 시간(분)', h('input', { type: 'number', name: 'minutes', required: true, min: 1, step: 1 }))),
+        field('한 일', h('input', { name: 'note', maxlength: 1000 })),
+        field('막힌 점 (선택)', h('input', { name: 'blocked_reason', maxlength: 500 })),
+        h('button', { class: 'link-btn' }, '+ 기록 남기기'))) : h('p', { class: 'muted small' }, '할 일을 먼저 추가하면 기록할 수 있습니다.')),
+
+    section('See', '돌아보기',
+      stats(day.review, `#day/${date}`, metric),
+      metric in LABELS ? await evidence(`/days/${date}/review/${metric}`, metric) : null,
+      h('label', { class: 'note' }, h('span', {}, '잘된 점'), h('textarea', { class: 'lined', name: 'went_well', form: 'entry', rows: 2, maxlength: 2000 }, e.went_well ?? '')),
+      h('label', { class: 'note' }, h('span', {}, '다음에는'), h('textarea', { class: 'lined', name: 'to_change', form: 'entry', rows: 2, maxlength: 2000 }, e.to_change ?? ''))),
+  ];
+  const n = dayOfYear(date);
+  return { left, right, folio: [`— ${n * 2 - 1} —`, `— ${n * 2} —`] };
 }
 
 function taskLine(t) {
   const key = crypto.randomUUID(); // 같은 버튼을 여러 번 눌러도 같은 요청 키
   return h('li', { class: t.done ? 'done' : '' },
-    t.done ? h('span', { class: 'box on', role: 'img', 'aria-label': '완료됨' }, '✓')
-      : h('button', { class: 'box', 'aria-label': `완료로 표시: ${t.title}`, title: '완료', onclick: async () => {
+    t.done ? h('span', { class: 'check on', role: 'img', 'aria-label': '완료됨' })
+      : h('button', { class: 'check', 'aria-label': `완료: ${t.title}`, title: '완료', onclick: async () => {
         try { const r = await api(`/tasks/${t.id}/complete`, { request_key: key, done_date: today() }); toast(r.message); setTimeout(render, 300); } catch (e) { toast(e.message, false); }
       } }),
     h('span', { class: 'what' }, t.title), badges(t),
-    h('small', { class: 'mins' }, `${t.estimate_min}분 예상 · ${t.actual_min}분 함`));
+    h('span', { class: 'muted small mins' }, `${t.actual_min}/${t.estimate_min}분`));
+}
+
+function badges(t) {
+  return [t.plan_title && h('span', { class: 'chip' }, t.plan_title),
+    t.delayed && h('span', { class: 'chip warn' }, `지연 · ${md(t.due_date)}`), t.blocked && h('span', { class: 'chip danger' }, '막힘')];
 }
 
 /* ───────── 돌아보기 숫자 + 근거 ───────── */
 
-const LABELS = { planned: '할 일', done: '완료', delayed: '지연', blocked: '막힘', estimate: '예상 분', actual: '실제 분' };
+const LABELS = { planned: '할 일', done: '완료', delayed: '지연', blocked: '막힘', estimate: '예상(분)', actual: '실제(분)' };
 
+// 돌아보기 숫자를 문장으로. 숫자마다 근거 목록 링크(과제 요구)
 function stats(r, base, metric) {
-  return h('div', { class: 'stats' }, Object.keys(LABELS).map((k) =>
-    h('a', { class: 'stat' + (k === metric ? ' on' : ''), href: k === metric ? base : `${base}/${k}`, 'aria-label': `${LABELS[k]} ${r[k]} · 근거 보기` }, h('b', {}, r[k]), h('span', {}, LABELS[k]))));
+  const n = (k) => h('a', { class: 'num' + (k === metric ? ' on' : ''), href: k === metric ? base : `${base}/${k}`, 'aria-label': `${LABELS[k]} ${r[k]} · 근거 보기` }, r[k]);
+  return h('div', { class: 'summary' },
+    h('p', {}, '할 일 ', n('planned'), '개 중 ', n('done'), '개 완료', h('span', { class: 'dim' }, ' · 지연 '), n('delayed'), h('span', { class: 'dim' }, ' · 막힘 '), n('blocked')),
+    h('p', {}, '예상 ', n('estimate'), '분', h('span', { class: 'dim' }, ' / '), '실제 ', n('actual'), '분'),
+    h('p', { class: 'hint' }, '숫자를 누르면 근거가 나옵니다'));
 }
 
 async function evidence(path, metric) {
   const rows = await api(path);
   const sumKey = { estimate: 'estimate_min', actual: 'actual_min' }[metric];
   return h('div', { class: 'evidence' },
-    h('p', { class: 'hand-label' }, `${LABELS[metric]}의 근거 — ${sumKey ? rows.reduce((s, t) => s + t[sumKey], 0) + '분' : rows.length + '건'}`),
+    h('p', { class: 'label' }, `${LABELS[metric]} 근거 · ${sumKey ? rows.reduce((s, t) => s + t[sumKey], 0) + '분' : rows.length + '건'}`),
     rows.length ? h('ul', {}, rows.map((t) => h('li', {}, h('a', { href: '#day/' + t.due_date }, t.title), ' ', badges(t),
-      h('small', {}, ` ${md(t.due_date)} · 예상 ${t.estimate_min}분 · 실제 ${t.actual_min}분${t.done ? ' · 완료 ' + md(t.done_date) : ''}`)))) : h('p', { class: 'empty' }, '해당하는 할 일이 없어요.'));
+      h('span', { class: 'muted small' }, ` ${md(t.due_date)} · 예상 ${t.estimate_min}분 · 실제 ${t.actual_min}분${t.done ? ' · 완료 ' + md(t.done_date) : ''}`)))) : h('p', { class: 'muted' }, '해당 없음'));
 }
 
-/* ───────── 지난 일기 ───────── */
+/* ───────── 달력: 왼쪽 = 한 달 격자, 오른쪽 = 한 해 12달 ───────── */
 
-async function archiveView({ month }) {
-  const rows = await api('/calendar/' + month);
-  const prev = addDays(month + '-01', -1).slice(0, 7), next = addDays(month + '-28', 5).slice(0, 7);
-  const y = month.slice(0, 4), m = Number(month.slice(5));
-  const written = rows.filter((r) => r.entry).length;
-  const left = [
-    h('header', { class: 'date-head' },
-      h('a', { class: 'turn', href: '#archive/' + prev, 'aria-label': '이전 달' }, '‹'),
-      h('div', {}, h('p', { class: 'year' }, y), h('h2', {}, `${m}월의 일기`)),
-      h('a', { class: 'turn', href: '#archive/' + next, 'aria-label': '다음 달' }, '›')),
-    h('p', { class: 'center hand' }, `이번 달 일기 ${written}장 · 할 일 ${rows.reduce((s, r) => s + r.tasks, 0)}개 중 ${rows.reduce((s, r) => s + r.done, 0)}개 완료`),
-    monthGrid(month, rows),
-  ];
-  const right = [
-    h('h2', { class: 'page-title' }, '일기 목록'),
-    rows.length ? h('ol', { class: 'archive' }, rows.map((r) => h('li', {}, h('a', { href: '#day/' + r.date },
-      h('span', { class: 'when' }, h('b', {}, Number(r.date.slice(8))), h('small', {}, dow(r.date))),
-      h('span', { class: 'what' },
-        h('span', { class: 'line1' }, r.entry?.weather && WEATHERS[r.entry.weather]?.[0], r.entry?.mood && MOODS[r.entry.mood]?.[0], ' ', r.entry?.title || (r.entry ? '(제목 없음)' : '일기 없음')),
-        r.entry?.excerpt && h('span', { class: 'excerpt' }, r.entry.excerpt),
-        h('small', {}, `할 일 ${r.done}/${r.tasks} · 기록 ${r.logs}`)))))) : h('p', { class: 'empty' }, '이 달에는 아직 적은 것이 없어요.'),
-  ];
-  return [left, right];
-}
+const addMonths = (m, n) => { const x = new Date(m + '-01T00:00:00Z'); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 7); };
 
-function monthGrid(month, rows) {
+async function calendarView({ month }) {
+  const year = month.slice(0, 4);
+  const [rows, months] = await Promise.all([api('/calendar/' + month), api('/year/' + year)]);
   const by = Object.fromEntries(rows.map((r) => [r.date, r]));
   const first = month + '-01', start = addDays(first, -new Date(first + 'T00:00:00Z').getUTCDay());
   const cells = [];
   for (let d = start; d.slice(0, 7) <= month || cells.length % 7; d = addDays(d, 1)) {
-    const r = by[d], inMonth = d.slice(0, 7) === month;
-    cells.push(h('a', { href: '#day/' + d, class: ['cell', !inMonth && 'out', d === today() && 'today'].filter(Boolean).join(' '), 'aria-label': `${md(d)}${r?.entry ? ' 일기 있음' : ''}` },
-      h('span', {}, Number(d.slice(8))), h('i', {}, r?.entry ? (MOODS[r.entry.mood]?.[0] ?? '✎') : r?.tasks ? '·' : '')));
+    const r = by[d];
+    cells.push(h('a', { href: '#day/' + d, class: ['cell', d.slice(0, 7) !== month && 'out', d === today() && 'today', d === lastDay && 'sel'].filter(Boolean).join(' '),
+      'aria-label': md(d) + (r?.entry ? ' · 일기 있음' : '') + (r?.tasks ? ` · 할 일 ${r.done}/${r.tasks}` : '') },
+    h('b', {}, Number(d.slice(8))),
+    r?.entry?.title && h('span', { class: 'cell-title' }, r.entry.title),
+    h('span', { class: 'cell-meta' }, r?.entry && h('i', { class: 'dot on' }), r?.tasks ? `${r.done}/${r.tasks}` : '')));
   }
-  return h('div', { class: 'grid' }, WEEK.map((w) => h('span', { class: 'wd' }, w)), cells);
+  const left = [
+    h('header', { class: 'page-head cal-head' },
+      h('a', { class: 'arrow', href: '#calendar/' + addMonths(month, -1), 'aria-label': '이전 달' }, '‹'),
+      h('div', {}, h('p', { class: 'kicker' }, `Calendar · ${year}`), h('h1', {}, `${Number(month.slice(5))}월`)),
+      h('a', { class: 'arrow', href: '#calendar/' + addMonths(month, 1), 'aria-label': '다음 달' }, '›')),
+    h('div', { class: 'month-grid' }, WEEK.map((w) => h('span', { class: 'wd' }, w)), cells),
+    h('p', { class: 'legend' }, h('i', { class: 'dot on' }), ' 일기 쓴 날 · 숫자는 할 일 완료/전체 · 날짜를 누르면 그날로 넘어갑니다'),
+  ];
+  const right = [
+    h('header', { class: 'page-head cal-head' },
+      h('a', { class: 'arrow', href: `#calendar/${Number(year) - 1}-${month.slice(5)}`, 'aria-label': '이전 해' }, '‹'),
+      h('div', {}, h('p', { class: 'kicker' }, 'Year'), h('h2', {}, `${year}년`)),
+      h('a', { class: 'arrow', href: `#calendar/${Number(year) + 1}-${month.slice(5)}`, 'aria-label': '다음 해' }, '›')),
+    h('div', { class: 'year-grid' }, Array.from({ length: 12 }, (_, i) => {
+      const m = `${year}-${String(i + 1).padStart(2, '0')}`, s = months.find((x) => x.month === m);
+      return h('a', { href: '#calendar/' + m, class: ['mon', m === month && 'sel', m === today().slice(0, 7) && 'now'].filter(Boolean).join(' ') },
+        h('b', {}, `${i + 1}월`), h('span', {}, s ? `일기 ${s.entries}장` : '—'), s?.tasks ? h('span', {}, `할 일 ${s.done}/${s.tasks}`) : null);
+    })),
+    h('p', { class: 'center' }, h('a', { class: 'btn small', href: '#day/' + today() }, '오늘 일기로')),
+  ];
+  return { left, right };
 }
 
-/* ───────── 계획 노트 ───────── */
+/* ───────── 계획: 왼쪽 = 목록·새 계획, 오른쪽 = 선택한 계획 ───────── */
 
 function planFields(p = {}) {
   return [
     field('계획 이름', h('input', { name: 'title', required: true, maxlength: 200, value: p.title ?? '', placeholder: '예: 12월 기말고사 준비' })),
-    field('목표', h('textarea', { class: 'ruled short', name: 'goal', maxlength: 1000 }, p.goal ?? '')),
-    h('div', { class: 'row' },
+    field('목표', h('textarea', { name: 'goal', rows: 2, maxlength: 1000 }, p.goal ?? '')),
+    h('div', { class: 'grid2' },
       field('시작일', h('input', { type: 'date', name: 'start_date', required: true, value: p.start_date ?? today() })),
       field('종료일', h('input', { type: 'date', name: 'end_date', required: true, value: p.end_date ?? addDays(today(), 7) }))),
   ];
@@ -227,41 +493,53 @@ function planFields(p = {}) {
 
 async function plansView({ planId, metric }) {
   const plans = await api('/plans');
-  const create = h('form', { class: 'sheet', onsubmit: submitter(async (d, f) => {
-    const p = await api('/plans', d); f.reset(); toast('계획을 세웠습니다'); location.hash = '#plans/' + p.id;
-  }) }, h('h3', {}, '새 계획 세우기'), planFields(), h('button', { class: 'stamp' }, '계획 세우기'));
+  const create = h('form', { class: 'stack', onsubmit: submitter(async (d) => { const p = await api('/plans', d); toast('계획을 만들었습니다'); location.hash = '#plans/' + p.id; }) },
+    planFields(), h('footer', { class: 'page-foot' }, h('span'), h('button', { class: 'btn primary' }, '만들기')));
   const left = [
-    h('h2', { class: 'page-title' }, '계획 노트'),
-    h('p', { class: 'small' }, '며칠~몇 주짜리 큰 계획을 적어 두세요. 매일 일기의 할 일을 이 계획에 묶으면 여기서 한꺼번에 돌아볼 수 있어요.'),
-    plans.length ? h('ul', { class: 'plan-list' }, plans.map((p) => h('li', { class: String(p.id) === planId ? 'on' : '' },
-      h('a', { href: '#plans/' + p.id }, h('b', {}, p.title), h('small', {}, `${md(p.start_date)} ~ ${md(p.end_date)}`))))) : h('p', { class: 'empty' }, '아직 세운 계획이 없어요.'),
-    planId ? h('details', {}, h('summary', {}, '+ 새 계획 세우기'), create) : create,
+    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, 'Plans'), h('h1', {}, '계획')),
+    h('p', { class: 'muted small' }, '며칠~몇 주짜리 계획입니다. 일기에서 할 일을 추가할 때 계획을 고르면 여기에 모입니다.'),
+    plans.length ? h('ul', { class: 'plan-list' }, plans.map((p) => h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' },
+      h('b', {}, p.title), h('span', { class: 'muted small' }, `${md(p.start_date)} – ${md(p.end_date)}`))))) : h('p', { class: 'muted' }, '아직 계획이 없습니다.'),
+    section('New', '새 계획', create),
   ];
-  if (!planId) return [left, [h('p', { class: 'empty center pad' }, '왼쪽에서 계획을 고르거나 새로 세워 보세요.')]];
+  if (!planId || planId === 'new') return { left, right: [h('p', { class: 'muted empty-page' }, '왼쪽에서 계획을 고르거나 새로 만들어 보세요.')] };
 
   const plan = await api('/plans/' + planId);
   const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}`; };
   const right = [
-    h('h2', { class: 'page-title' }, plan.title),
-    h('p', { class: 'small' }, `${plan.start_date} ~ ${plan.end_date}`, plan.goal && ` · ${plan.goal}`),
-    h('section', { class: 'block' }, h('h3', {}, h('mark', {}, 'See'), ' 이 계획 돌아보기'),
-      stats(plan.review, `#plans/${plan.id}`, metric),
-      metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null),
-    h('section', { class: 'block' }, h('h3', {}, '묶인 할 일'),
-      plan.tasks.length ? h('ul', { class: 'checklist' }, plan.tasks.map((t) => h('li', { class: t.done ? 'done' : '' },
-        h('span', { class: 'box' + (t.done ? ' on' : '') }, t.done ? '✓' : ''), h('a', { class: 'what', href: '#day/' + t.due_date }, `${md(t.due_date)} · ${t.title}`), badges(t)))) : h('p', { class: 'empty' }, '일기에서 할 일을 적을 때 이 계획을 고르면 여기에 모여요.')),
-    h('section', { class: 'block' }, h('h3', {}, '수정 이력'),
-      h('ol', { class: 'history' }, plan.revisions.map((r) => h('li', {},
-        h('small', {}, fmtTime(r.changed_at)), ' ', h('b', {}, r.reason),
-        r.before_json && h('div', { class: 'before' }, show(r.before_json)),
-        h('div', {}, (r.before_json ? '→ ' : '') + show(r.after_json)))))),
-    h('details', { class: 'block' }, h('summary', {}, '계획 고치기 (이력에 남아요)'),
-      h('form', { class: 'sheet', onsubmit: submitter(async (d) => { await api('/plans/' + plan.id, d, 'PUT'); toast('계획을 고쳤습니다. 수정 이력에 남았습니다'); render(); }) },
-        planFields(plan), field('고친 이유', h('input', { name: 'reason', required: true, maxlength: 500, placeholder: '예: 시험 날짜가 바뀜' })),
-        h('button', { class: 'stamp' }, '고친 내용 저장'))),
+    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title), plan.goal && h('p', { class: 'muted' }, plan.goal)),
+    section('See', '이 계획 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null),
+    section('Plan', `묶인 할 일 ${plan.tasks.length}개`,
+      plan.tasks.length ? h('ul', { class: 'tasks' }, plan.tasks.map((t) => h('li', { class: t.done ? 'done' : '' },
+        h('span', { class: 'check' + (t.done ? ' on' : ''), role: 'img', 'aria-label': t.done ? '완료됨' : '진행 중' }),
+        h('a', { class: 'what', href: '#day/' + t.due_date }, t.title), badges(t), h('span', { class: 'muted small mins' }, md(t.due_date))))) : h('p', { class: 'muted' }, '아직 묶인 할 일이 없습니다.')),
+    section('History', `수정 이력 ${plan.revisions.length}건`, h('ol', { class: 'history' }, plan.revisions.map((r) => h('li', {},
+      h('div', { class: 'row-between' }, h('b', {}, r.reason), h('span', { class: 'muted small' }, fmtTime(r.changed_at))),
+      r.before_json && h('p', { class: 'before' }, show(r.before_json)),
+      h('p', {}, show(r.after_json)))))),
+    h('details', { class: 'more' }, h('summary', {}, '계획 수정하기 (이력에 남습니다)'),
+      h('form', { class: 'stack', onsubmit: submitter(async (d) => { await api('/plans/' + plan.id, d, 'PUT'); toast('계획을 수정했습니다. 수정 이력에 남았습니다'); render(); }) },
+        planFields(plan), field('수정 이유', h('input', { name: 'reason', required: true, maxlength: 500, placeholder: '예: 시험 날짜 변경' })),
+        h('footer', { class: 'page-foot' }, h('span'), h('button', { class: 'btn primary' }, '저장')))),
   ];
-  return [left, right];
+  return { left, right };
 }
 
-addEventListener('hashchange', render);
+addEventListener('hashchange', (e) => { prevHash = new URL(e.oldURL).hash || '#'; render(); });
+
+// 모서리 끌어 넘기기: 오른쪽 쪽 아래 모서리를 왼쪽으로 끌면 다음, 왼쪽 쪽 모서리를 오른쪽으로 끌면 이전
+app.addEventListener('pointerdown', (e) => {
+  const corner = e.target.closest?.('.corner');
+  if (!corner || e.button !== 0 || drag || reduceMotion()) return;
+  const r = route(), next = corner.classList.contains('next'), n = next ? 1 : -1;
+  const target = r.view === 'day' ? '#day/' + addDays(r.date, n) : r.view === 'calendar' ? '#calendar/' + addMonths(r.month, n) : null;
+  if (!target) return;
+  e.preventDefault();
+  const x0 = e.clientX, W = corner.closest('.page').offsetWidth;
+  const ctl = drag = { t: 0, released: false };
+  const move = (ev) => { ctl.t = Math.min(Math.max((next ? x0 - ev.clientX : ev.clientX - x0) / (W * 1.6), 0), 1); };
+  const up = () => { ctl.released = true; removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  location.hash = target;
+});
 render();

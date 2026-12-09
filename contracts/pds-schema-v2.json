@@ -1,8 +1,8 @@
 {
   "name": "pds-schema-v2",
-  "description": "플랜두씨 다이어리의 실제 DB 구조(SQLite)와 날짜 규칙. db.js의 CREATE TABLE과 같아야 한다. 화면의 중심은 하루 한 장의 일기(날짜)이고, 그날의 할 일(Plan)·실행 기록(Do)·일기(See)가 날짜로 모인다. plans는 여러 날에 걸친 큰 계획으로, 할 일을 선택적으로 묶는다.",
+  "description": "플랜두씨 다이어리의 실제 DB 구조(SQLite 방언, Turso/libSQL)와 날짜 규칙. db.js의 CREATE TABLE과 같아야 한다. 화면의 중심은 하루 한 장의 일기(날짜)이고, 그날의 할 일(Plan)·실행 기록(Do)·일기(See)가 날짜로 모인다. plans는 여러 날에 걸친 큰 계획으로, 할 일을 선택적으로 묶는다.",
   "day_page": "GET /api/days/:date = tasks(due_date = date) + work_logs(work_date = date) + entry(diary_entries 한 장, 없으면 null) + 그날 할 일 기준 review. 오늘 페이지에는 overdue(오늘 전 마감, 미완료)도 함께 준다.",
-  "database": "SQLite (node:sqlite), 파일: data/pds.db",
+  "database": "Turso (libSQL, SQLite 호환). 환경변수 TURSO_DATABASE_URL, 없으면 로컬 file:./data/pds.db",
   "date_rules": {
     "calendar_date": "start_date, end_date, due_date, work_date, done_date, entry_date 는 'YYYY-MM-DD' 문자열이며 한국 시간(Asia/Seoul) 달력 날짜다. 실제로 없는 날짜(예: 2026-02-30)는 400으로 거절한다.",
     "timestamp": "*_at(created_at, updated_at, changed_at, completed_at, exported_at) 은 UTC ISO 8601 문자열(예: 2026-11-27T01:23:45.678Z)이다. 화면은 Asia/Seoul로 바꿔 보여 준다.",
@@ -63,7 +63,6 @@
       "id": "INTEGER PRIMARY KEY",
       "entry_date": "TEXT NOT NULL UNIQUE (calendar_date)",
       "mood": "TEXT NOT NULL DEFAULT '' — '', great, good, soso, tired, sad 중 하나",
-      "weather": "TEXT NOT NULL DEFAULT '' — '', sunny, cloudy, rainy, snowy, windy 중 하나",
       "title": "TEXT NOT NULL DEFAULT '' (0~100자)",
       "body": "TEXT NOT NULL DEFAULT '' (0~10000자, 일기 본문)",
       "went_well": "TEXT NOT NULL DEFAULT '' (잘된 점)",

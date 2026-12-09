@@ -1,16 +1,25 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDb } from '../db.js';
 import { createApp, seoulToday } from '../server.js';
 
-let server, base;
+let server, base, db, dir;
 before(async () => {
-  server = createServer(createApp(openDb(':memory:')));
+  dir = mkdtempSync(join(tmpdir(), 'pds-test-')); // 테스트마다 빈 임시 DB 파일
+  db = await openDb('file:' + join(dir, 'test.db').split(String.fromCharCode(92)).join('/')); // 윈도 경로도 file: URL로
+  server = createServer(createApp(db));
   await new Promise((r) => server.listen(0, r));
   base = `http://localhost:${server.address().port}`;
 });
-after(() => server.close());
+after(async () => {
+  await new Promise((r) => server.close(r));
+  db.close();
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} // 윈도는 파일 잠금이 늦게 풀려 실패해도 임시 폴더라 무시
+});
 
 const call = async (path, body, method = body ? 'POST' : 'GET') => {
   const res = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -112,4 +121,12 @@ test('일기장 하루 페이지: 계획 없는 할 일·그날 한 일·일기�
   const cal = (await call('/api/calendar/2026-10')).body.find((x) => x.date === d);
   assert.deepEqual({ ...cal, entry: cal.entry.title }, { date: d, tasks: 1, done: 0, logs: 1, entry: '첫 일기' });
   assert.equal((await call('/api/days/2026-13-01')).status, 400);
+});
+
+test('한 해 달력: 달마다 일기 장수와 할 일 완료/전체', async () => {
+  const { body: t } = await call('/api/tasks', { title: '연간 테스트', due_date: '2025-03-04', estimate_min: 10 });
+  await call(`/api/tasks/${t.id}/complete`, { request_key: 'y-' + t.id, done_date: '2025-03-04' });
+  await call('/api/days/2025-03-05/entry', { title: '3월 일기' }, 'PUT');
+  const { body } = await call('/api/year/2025');
+  assert.deepEqual(body.find((m) => m.month === '2025-03'), { month: '2025-03', entries: 1, tasks: 1, done: 1 });
 });
