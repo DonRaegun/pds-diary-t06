@@ -4,6 +4,7 @@ services:
     name: pds-diary
     runtime: node
     plan: free
+    region: singapore   # Turso DB와 같은 지역
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /
