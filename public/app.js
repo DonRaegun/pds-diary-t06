@@ -565,16 +565,17 @@ async function plansView({ planId, metric }) {
     planFields(), h('footer', { class: 'page-foot' }, h('span'), h('button', { class: 'btn primary' }, '만들기')));
   const left = [
     h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, 'Plans'), h('h1', {}, '계획')),
-    h('p', { class: 'muted small' }, '며칠~몇 주짜리 계획입니다. 일기에서 할 일을 추가할 때 계획을 고르면 여기에 모입니다.'),
-    plans.length ? h('ul', { class: 'plan-list' }, plans.map((p) => h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' },
-      h('b', {}, p.title), h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`))))) : h('p', { class: 'muted' }, '아직 계획이 없습니다.'),
+    h('p', { class: 'muted small' }, '며칠~몇 주짜리 계획입니다. 일기에서 할 일을 추가할 때 계획을 고르면 오른쪽 목록에 모입니다.'),
     section('New', '새 계획', from && h('p', { class: 'carry-note' }, `「${from.title}」 회고의 개선점이 이 계획에 함께 기록됩니다: ${from.improvement}`), create),
   ];
-  if (!planId || planId === 'new') return { left, right: [h('p', { class: 'muted empty-page' }, from ? `「${from.title}」에서 정한 개선점을 반영한 다음 계획을 만듭니다.` : '왼쪽에서 계획을 고르거나 새로 만들어 보세요.')] };
+  const list = section('List', `내 계획 ${plans.length}개`, plans.length ? h('ul', { class: 'plan-list' }, plans.map((p) => h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' },
+    h('b', {}, p.title), h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`))))) : h('p', { class: 'muted' }, '아직 계획이 없습니다. 왼쪽에서 새로 만들어 보세요.'));
+  if (!planId || planId === 'new') return { left, right: [list, h('p', { class: 'muted empty-page' }, from ? `「${from.title}」에서 정한 개선점을 반영한 다음 계획을 만듭니다.` : '목록에서 계획을 고르면 여기에 자세히 나옵니다.')] };
 
   const plan = await api('/plans/' + planId);
   const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}${o.success_criteria ? ' · 성공 기준: ' + o.success_criteria : ''}${o.priority ? ' · 우선순위 ' + PRIORITY[o.priority] : ''}${o.estimate_min != null ? ' · 예상 ' + o.estimate_min + '분' : ''}`; };
   const right = [
+    list,
     h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title), plan.goal && h('p', { class: 'muted' }, plan.goal),
       h('p', { class: 'plan-facts small' }, h('span', { class: 'chip prio' + plan.priority }, '우선순위 ' + PRIORITY[plan.priority]), h('span', { class: 'chip' }, `예상 ${plan.estimate_min}분`), plan.success_criteria && h('span', {}, ' 성공 기준: ', h('b', {}, plan.success_criteria))),
       plan.carried_improvement && h('p', { class: 'carry-note' }, `지난 회고(「${plan.carried_from_title}」)에서 가져온 개선점: ${plan.carried_improvement}`)),

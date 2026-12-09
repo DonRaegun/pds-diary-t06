@@ -464,5 +464,5 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .task-edit .field { margin-bottom: 6px; }
 
 /* 계획·할 일이 많아져도 쪽이 끝없이 길어지지 않게: 목록만 안에서 스크롤 */
-.plan-list { max-height: 190px; overflow-y: auto; overscroll-behavior: contain; margin-bottom: 14px; }
+.plan-list { max-height: 150px; overflow-y: auto; overscroll-behavior: contain; margin-bottom: 14px; }
 .sort-note + .tasks { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
