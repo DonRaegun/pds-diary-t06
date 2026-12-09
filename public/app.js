@@ -407,7 +407,7 @@ async function dayView({ date, metric }) {
         field('막힌 점 (선택)', h('input', { name: 'blocked_reason', maxlength: 500 })),
         h('button', { class: 'link-btn' }, '+ 기록 남기기'))) : h('p', { class: 'muted small' }, '할 일을 먼저 추가하면 기록할 수 있습니다.')),
 
-    section('03 See · 점검', `${when} 돌아보기`,
+    section('03 See · 점검', `${when} 하루 돌아보기`,
       stats(day.review, `#day/${date}`, metric),
       metric in LABELS ? await evidence(`/days/${date}/review/${metric}`, metric) : null,
       h('label', { class: 'note' }, h('span', {}, '잘된 점'), h('textarea', { class: 'lined', name: 'went_well', form: 'entry', rows: 2, maxlength: 2000 }, e.went_well ?? '')),
@@ -452,12 +452,12 @@ function badges(t, withPlan = true) {
 const LABELS = { planned: '할 일', done: '완료', delayed: '지연', blocked: '막힘', estimate: '예상(분)', actual: '실제(분)' };
 
 // 돌아보기 숫자를 문장으로. 숫자마다 근거 목록 링크(과제 요구)
-function stats(r, base, metric, scope = '이날 마감인 할 일') {
+function stats(r, base, metric, scope = '이날 마감인 할 일', tag = '하루 기준') {
   const n = (k) => h('a', { class: 'num' + (k === metric ? ' on' : ''), href: k === metric ? base : `${base}/${k}`, 'aria-label': `${LABELS[k]} ${r[k]} · 근거 보기` }, r[k]);
-  const basis = h('p', { class: 'basis' }, `${scope}을 기준으로 집계합니다.`);
+  const basis = h('p', { class: 'basis' }, h('b', { class: 'basis-tag' }, tag), ` ${scope}을 기준으로 집계합니다.`);
   if (!r.planned) { // 집계할 할 일이 없으면 0만 늘어놓지 않고 이유를 알려 준다
     return h('div', { class: 'summary empty' }, basis, h('p', { class: 'empty-note' }, `${scope}이 없습니다.`),
-      h('p', { class: 'hint' }, scope === '이날 마감인 할 일' ? '다른 날 마감인 할 일의 실행 기록은 위 「실행 기록」에서 확인할 수 있습니다.' : '「할 일」 탭에서 이 계획의 할 일을 추가해 보세요.'));
+      h('p', { class: 'hint' }, scope.startsWith('이날') ? '다른 날 마감인 할 일의 실행 기록은 위 「실행 기록」에서 확인할 수 있습니다.' : '「할 일」 탭에서 이 계획의 할 일을 추가해 보세요.'));
   }
   const gap = r.diff === 0 ? '예상과 같았어요' : `예상보다 ${Math.abs(r.diff)}분 ${r.diff > 0 ? '더 걸렸어요' : '덜 걸렸어요'}`;
   const key = `${r.done === r.planned ? '할 일을 모두 완료했어요.' : `할 일 ${r.planned}개 중 ${r.done}개를 완료했어요.`}${r.actual > 0 ? ' ' + gap + '.' : ''}`;
@@ -624,7 +624,7 @@ async function plansView({ planId, metric }) {
   const plan = await api('/plans/' + planId);
   const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}${o.success_criteria ? ' · 성공 기준: ' + o.success_criteria : ''}${o.priority ? ' · 우선순위 ' + PRIORITY[o.priority] : ''}${o.estimate_min != null ? ' · 예상 ' + o.estimate_min + '분' : ''}`; };
   const reviewPanel = h('div', { class: 'tab-panel' },
-    section('See', '이 계획 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric, '이 계획에 속한 할 일'), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null,
+    section('See', '이 계획 전체 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric, `이 계획에 속한 할 일 전체(${plan.start_date.slice(5).replace('-','/')}~${plan.end_date.slice(5).replace('-','/')})`, '계획 전체 기준'), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null,
       h('form', { class: 'improve', onsubmit: submitter(async (d) => { await api(`/plans/${plan.id}/improvement`, d, 'PUT'); toast('개선점을 저장했습니다'); render(); }) },
         field('다음에는 어떻게 개선할까요? 이번 계획에서 아쉬웠던 점을 한 줄로 남겨 보세요', h('input', { name: 'improvement', required: true, maxlength: 300, value: plan.improvement, placeholder: '예: 예상 시간에 여유를 10분 더 두기' })),
         h('div', { class: 'row-between' }, plan.improvement ? h('div', {}, h('a', { class: 'btn small', href: `#plans/new/from-${plan.id}` }, '개선점을 반영해 다음 계획 작성'), h('p', { class: 'muted small tight' }, '저장한 개선점을 다음 계획 작성 폼으로 가져옵니다. 바로 만들어지지는 않아요.')) : h('span', { class: 'muted small' }, '저장하면 다음 계획으로 이어 만들 수 있습니다'), h('button', { class: 'link-btn' }, '저장')))));

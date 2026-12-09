@@ -523,3 +523,6 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .how { margin: 2px 0 8px; font-size: 12px; color: var(--muted); }
 .summary .key-line { margin: 2px 0 10px; font-size: 15px; font-weight: 600; color: var(--text); }
 .tasks .link-btn.small { white-space: nowrap; }
+
+/* 하루 기준 / 계획 전체 기준 구분 */
+.basis-tag { display: inline-block; padding: 1px 8px; margin-right: 4px; border-radius: 999px; font-size: 11px; background: var(--accent-soft); color: var(--accent); }
