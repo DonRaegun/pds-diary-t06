@@ -466,3 +466,15 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 /* 계획·할 일이 많아져도 쪽이 끝없이 길어지지 않게: 목록만 안에서 스크롤 */
 .plan-list { max-height: 150px; overflow-y: auto; overscroll-behavior: contain; margin-bottom: 14px; }
 .sort-note + .tasks { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
+
+/* 오른쪽 쪽을 탭으로 나눠 스크롤을 줄인다 */
+.plan-pick { width: 100%; margin-bottom: 8px; font-weight: 600; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 6px 0 10px; }
+.tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; font-size: 14px; color: var(--muted); cursor: pointer; margin-bottom: -1px; }
+.tab.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.tab-panel[hidden] { display: none; }
+.sort-note + .tasks { max-height: 230px; }
+.add-fold { margin: 0 0 6px; }
+.task-tools select { flex: 1 1 calc(33% - 6px); }
+.task-tools input[type=search] { flex: 1 1 100%; }
+.sort-note + .tasks { max-height: 270px; }

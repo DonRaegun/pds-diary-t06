@@ -547,14 +547,14 @@ async function taskBrowser(plan) {
   // 이 계획에 할 일 더하기 (날짜는 계획 기간 안)
   const dayIn = today() < plan.start_date ? plan.start_date : today() > plan.end_date ? plan.end_date : today();
   const add = h('form', { class: 'plan-add', onsubmit: submitter(async (d, f) => { await api('/tasks', { ...d, plan_id: plan.id }); toast('할 일을 추가했습니다'); render(); }) },
-    h('input', { name: 'title', required: true, maxlength: 200, placeholder: '+ 이 계획에 할 일 추가', 'aria-label': '할 일 이름' }),
+    h('input', { name: 'title', required: true, maxlength: 200, placeholder: '할 일 이름', 'aria-label': '할 일 이름' }),
     h('div', { class: 'add-row' },
       h('input', { type: 'date', name: 'due_date', required: true, min: plan.start_date, max: plan.end_date, value: dayIn, 'aria-label': '마감일' }),
       h('label', {}, '예상 ', h('input', { type: 'number', name: 'estimate_min', required: true, min: 0, step: 1, value: 30, class: 'min', 'aria-label': '예상 시간(분)' }), '분'),
       prioSelect(), h('input', { name: 'tags', maxlength: 120, placeholder: '태그 (쉼표로 구분)', 'aria-label': '태그', class: 'tags-in' }),
       h('button', { class: 'link-btn' }, '추가')));
   await load();
-  return section('Plan', `묶인 할 일 ${plan.tasks.length}개`, add, tools, note, list);
+  return h('div', {}, h('details', { class: 'more add-fold' }, h('summary', {}, '+ 이 계획에 할 일 추가'), add), tools, note, list);
 }
 
 async function plansView({ planId, metric }) {
@@ -574,16 +574,13 @@ async function plansView({ planId, metric }) {
 
   const plan = await api('/plans/' + planId);
   const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}${o.success_criteria ? ' · 성공 기준: ' + o.success_criteria : ''}${o.priority ? ' · 우선순위 ' + PRIORITY[o.priority] : ''}${o.estimate_min != null ? ' · 예상 ' + o.estimate_min + '분' : ''}`; };
-  const right = [
-    list,
-    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title), plan.goal && h('p', { class: 'muted' }, plan.goal),
-      h('p', { class: 'plan-facts small' }, h('span', { class: 'chip prio' + plan.priority }, '우선순위 ' + PRIORITY[plan.priority]), h('span', { class: 'chip' }, `예상 ${plan.estimate_min}분`), plan.success_criteria && h('span', {}, ' 성공 기준: ', h('b', {}, plan.success_criteria))),
-      plan.carried_improvement && h('p', { class: 'carry-note' }, `지난 회고(「${plan.carried_from_title}」)에서 가져온 개선점: ${plan.carried_improvement}`)),
+  const reviewPanel = h('div', { class: 'tab-panel' },
     section('See', '이 계획 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null,
       h('form', { class: 'improve', onsubmit: submitter(async (d) => { await api(`/plans/${plan.id}/improvement`, d, 'PUT'); toast('개선점을 저장했습니다'); render(); }) },
         field('다음 계획에 반영할 개선점 한 줄', h('input', { name: 'improvement', required: true, maxlength: 300, value: plan.improvement, placeholder: '예: 마감 전날에는 30분 여유를 둔다' })),
-        h('div', { class: 'row-between' }, plan.improvement ? h('a', { class: 'btn small', href: `#plans/new/from-${plan.id}` }, '이 개선점으로 다음 계획 만들기') : h('span', { class: 'muted small' }, '저장하면 다음 계획으로 이어 만들 수 있습니다'), h('button', { class: 'link-btn' }, '저장')))),
-    await taskBrowser(plan),
+        h('div', { class: 'row-between' }, plan.improvement ? h('a', { class: 'btn small', href: `#plans/new/from-${plan.id}` }, '이 개선점으로 다음 계획 만들기') : h('span', { class: 'muted small' }, '저장하면 다음 계획으로 이어 만들 수 있습니다'), h('button', { class: 'link-btn' }, '저장')))));
+  const tasksPanel = h('div', { class: 'tab-panel', hidden: true }, await taskBrowser(plan));
+  const historyPanel = h('div', { class: 'tab-panel', hidden: true },
     section('History', `수정 이력 ${plan.revisions.length}건`, h('ol', { class: 'history' }, plan.revisions.map((r) => h('li', {},
       h('div', { class: 'row-between' }, h('b', {}, r.reason), h('span', { class: 'muted small' }, fmtTime(r.changed_at))),
       r.before_json && h('p', { class: 'before' }, show(r.before_json)),
@@ -591,7 +588,19 @@ async function plansView({ planId, metric }) {
     h('details', { class: 'more' }, h('summary', {}, '계획 수정하기 (이력에 남습니다)'),
       h('form', { class: 'stack', onsubmit: submitter(async (d) => { await api('/plans/' + plan.id, d, 'PUT'); toast('계획을 수정했습니다. 수정 이력에 남았습니다'); render(); }) },
         planFields(plan), field('수정 이유', h('input', { name: 'reason', required: true, maxlength: 500, placeholder: '예: 시험 날짜 변경' })),
-        h('footer', { class: 'page-foot' }, h('span'), h('button', { class: 'btn primary' }, '저장')))),
+        h('footer', { class: 'page-foot' }, h('span'), h('button', { class: 'btn primary' }, '저장')))));
+  const panels = [['돌아보기', reviewPanel], [`할 일 ${plan.tasks.length}`, tasksPanel], ['이력·수정', historyPanel]];
+  const tabs = h('div', { class: 'tabs', role: 'tablist' }, panels.map(([name, el], k) => h('button', { type: 'button', role: 'tab', class: 'tab' + (k === 0 ? ' on' : ''), onclick: (e) => {
+    panels.forEach(([, p], n) => { p.hidden = n !== k; }); [...e.target.parentNode.children].forEach((b, n) => b.classList.toggle('on', n === k));
+  } }, name)));
+  const picker = h('select', { class: 'plan-pick', 'aria-label': '계획 고르기', onchange: (e) => { location.hash = '#plans/' + e.target.value; } },
+    plans.map((p) => h('option', { value: p.id, selected: String(p.id) === planId }, `${p.title} (${ymd(p.start_date)} – ${ymd(p.end_date)})`)));
+  const right = [
+    picker,
+    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title), plan.goal && h('p', { class: 'muted' }, plan.goal),
+      h('p', { class: 'plan-facts small' }, h('span', { class: 'chip prio' + plan.priority }, '우선순위 ' + PRIORITY[plan.priority]), h('span', { class: 'chip' }, `예상 ${plan.estimate_min}분`), plan.success_criteria && h('span', {}, ' 성공 기준: ', h('b', {}, plan.success_criteria))),
+      plan.carried_improvement && h('p', { class: 'carry-note' }, `지난 회고(「${plan.carried_from_title}」)에서 가져온 개선점: ${plan.carried_improvement}`)),
+    tabs, reviewPanel, tasksPanel, historyPanel,
   ];
   return { left, right };
 }
