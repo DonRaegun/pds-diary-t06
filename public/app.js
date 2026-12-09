@@ -600,6 +600,7 @@ async function plansView({ planId, metric }) {
   drawPlans();
   const list = section('List', `내 계획 ${plans.length}개`, h('p', { class: 'muted small list-hint' }, '계획을 고르면 오른쪽에 자세히 나옵니다.'),
     statusBar, h('input', { type: 'search', class: 'plan-search', placeholder: '계획 검색 (제목)', 'aria-label': '계획 검색', value: planQ, oninput: (e) => { planQ = e.target.value; planPage = 1; drawPlans(); } }), ul, pg);
+  list.classList.add('plan-list-page');
   if (!planId || planId === 'new') return { left, right: [list, from && h('p', { class: 'carry-note' }, `「${from.title}」에서 정한 개선점을 반영한 다음 계획을 만듭니다.`)] };
 
   const plan = await api('/plans/' + planId);

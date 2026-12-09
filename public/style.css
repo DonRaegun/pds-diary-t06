@@ -501,3 +501,10 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .plan-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 .plan-nav .plan-pick { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
 .plan-nav .back-btn { flex: none; white-space: nowrap; min-height: 36px; display: inline-flex; align-items: center; }
+
+/* 계획 목록 쪽: 쪽 넘김은 쪽 하단에, 남는 곳은 종이 여백으로 (GPT 제안) */
+.page-body > .plan-list-page { margin-bottom: 0; min-height: 100%; display: flex; flex-direction: column; box-sizing: border-box; }
+.plan-list-page .plan-list { margin-top: 4px; }
+.plan-list-page .plan-list a, .plan-list-page .plan-list .trash-row { min-height: 56px; }
+.plan-list-page .pager { margin-top: auto; padding-top: 16px; padding-bottom: 14px; }
+@media (max-height: 820px) { .plan-list-page .plan-list a, .plan-list-page .plan-list .trash-row { min-height: 44px; } }
