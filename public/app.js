@@ -352,6 +352,13 @@ async function dayView({ date, metric }) {
   const e = day.entry ?? {};
   const activePlans = plans.filter((p) => !p.closed_at && p.start_date <= date && date <= p.end_date);
   const allTasks = [...day.tasks, ...day.overdue];
+  const when = date === today() ? '오늘' : '이날';
+  // 할 일 줄의 「기록」 버튼: 실행 기록 폼을 열고 그 할 일을 미리 골라 준다
+  const openLog = (taskId) => {
+    const d = document.querySelector('details.do-log'); if (!d) return;
+    d.open = true; d.querySelector('[name=task_id]').value = String(taskId);
+    d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); d.querySelector('[name=minutes]').focus({ preventScroll: true });
+  };
 
   const left = [
     top, // 한 주 날짜 줄: 종이와 함께 넘어가도록 왼쪽 쪽 맨 위에
@@ -364,12 +371,13 @@ async function dayView({ date, metric }) {
   left.push(h('p', { id: 'save-state', class: 'save-state', role: 'status' }, e.updated_at ? '저장됨 · ' + fmtTime(e.updated_at) : '쓰기 시작하면 자동으로 저장됩니다'));
 
   const right = [
-    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, 'Plan · Do · See'), h('h2', {}, '오늘의 계획과 기록'),
+    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, 'Plan · Do · See'), h('h2', {}, `${when}의 계획과 기록`), h('p', { class: 'muted small how' }, '할 일을 정하고, 실행한 내용을 기록하고, 하루를 돌아보세요.'),
       activePlans.length > 0 && h('p', { class: 'muted small' }, '진행 중인 계획 ', activePlans.map((p) => h('a', { class: 'chip', href: '#plans/' + p.id }, p.title)))),
 
-    section('Plan', `할 일 ${day.tasks.filter((t) => t.done).length}/${day.tasks.length}`,
-      day.tasks.length ? h('ul', { class: 'tasks' }, day.tasks.map((t) => taskLine(t))) : h('p', { class: 'muted' }, '이날 할 일이 없습니다.'),
-      day.overdue.length > 0 && h('details', { class: 'overdue' }, h('summary', { class: 'label warn' }, `밀린 할 일 ${day.overdue.length}개`), h('ul', { class: 'tasks' }, day.overdue.map((t) => taskLine(t)))),
+    section('01 Plan · 계획', `${when} 할 일 ${day.tasks.filter((t) => t.done).length}/${day.tasks.length}`,
+      h('p', { class: 'muted small how' }, '해야 할 일을 정하고, 끝나면 체크하세요. 얼마나 했는지는 「기록」 버튼으로 남겨요.'),
+      day.tasks.length ? h('ul', { class: 'tasks' }, day.tasks.map((t) => taskLine(t, { onLog: openLog }))) : h('p', { class: 'muted' }, '이날 할 일이 없습니다.'),
+      day.overdue.length > 0 && h('details', { class: 'overdue' }, h('summary', { class: 'label warn' }, `밀린 할 일 ${day.overdue.length}개`), h('ul', { class: 'tasks' }, day.overdue.map((t) => taskLine(t, { onLog: openLog })))),
       h('form', { class: 'add', onsubmit: submitter(async (d, f) => { await api('/tasks', { ...d, due_date: date }); f.reset(); toast('할 일을 추가했습니다'); render(); }) },
         h('input', { name: 'title', required: true, maxlength: 200, placeholder: '+ 할 일 추가', 'aria-label': '할 일' }),
         h('button', { class: 'link-btn' }, '추가'),
@@ -380,11 +388,12 @@ async function dayView({ date, metric }) {
           h('input', { name: 'tags', maxlength: 120, placeholder: '태그 (쉼표로 구분)', 'aria-label': '태그', class: 'tags-in' }),
           activePlans.length > 0 && h('select', { name: 'plan_id', 'aria-label': '계획' }, h('option', { value: '' }, '계획 없음'), activePlans.map((p) => h('option', { value: p.id }, p.title)))))),
 
-    section('Do', `한 일 ${day.logs.reduce((s, l) => s + l.minutes, 0)}분`,
+    section('02 Do · 실행', `실행 기록 ${day.logs.reduce((s, l) => s + l.minutes, 0)}분`,
+      h('p', { class: 'muted small how' }, '실제로 무엇을 했고 얼마나 걸렸는지 남겨 보세요.'),
       day.logs.length ? h('ul', { class: 'logs' }, day.logs.map((l) => h('li', {},
         h('div', { class: 'row-between' }, h('b', {}, l.task_title), h('span', { class: 'muted small' }, (l.started_at ? `${hhmm(l.started_at)}–${hhmm(l.ended_at)} · ` : '') + `${l.minutes}분`)),
-        l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점: ' + l.blocked_reason)))) : h('p', { class: 'muted' }, '기록한 일이 없습니다.'),
-      allTasks.length ? h('details', { class: 'more' }, h('summary', {}, '한 일 기록하기'),
+        l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점: ' + l.blocked_reason)))) : h('p', { class: 'muted' }, '아직 실행 기록이 없습니다.'),
+      allTasks.length ? h('details', { class: 'more do-log' }, h('summary', {}, '+ 실행 기록 추가'),
         h('form', { class: 'stack', onsubmit: submitter(async (d, f) => {
           const { task_id, ...rest } = d;
           await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date }); f.reset(); toast('기록했습니다'); render();
@@ -394,11 +403,11 @@ async function dayView({ date, metric }) {
           field('시작 시각', h('input', { type: 'datetime-local', name: 'started_at', value: '' })),
           field('종료 시각', h('input', { type: 'datetime-local', name: 'ended_at', value: '' }))),
         field('걸린 시간(분) — 시작·종료를 적으면 비워도 됩니다', h('input', { type: 'number', name: 'minutes', min: 1, step: 1 })),
-        field('한 일', h('input', { name: 'note', maxlength: 1000 })),
+        field('무엇을 했나요', h('input', { name: 'note', maxlength: 1000 })),
         field('막힌 점 (선택)', h('input', { name: 'blocked_reason', maxlength: 500 })),
         h('button', { class: 'link-btn' }, '+ 기록 남기기'))) : h('p', { class: 'muted small' }, '할 일을 먼저 추가하면 기록할 수 있습니다.')),
 
-    section('See', '돌아보기',
+    section('03 See · 점검', `${when} 돌아보기`,
       stats(day.review, `#day/${date}`, metric),
       metric in LABELS ? await evidence(`/days/${date}/review/${metric}`, metric) : null,
       h('label', { class: 'note' }, h('span', {}, '잘된 점'), h('textarea', { class: 'lined', name: 'went_well', form: 'entry', rows: 2, maxlength: 2000 }, e.went_well ?? '')),
@@ -409,7 +418,7 @@ async function dayView({ date, metric }) {
 }
 
 // 할 일 한 줄: 체크(완료 ↔ 되돌리기) · 이름 · 표시 · 수정/삭제
-function taskLine(t, { link = false } = {}) {
+function taskLine(t, { link = false, onLog = null } = {}) {
   const refresh = render;
   const key = crypto.randomUUID(); // 같은 버튼을 여러 번 눌러도 같은 요청 키
   const run = async (fn) => { try { await fn(); setTimeout(refresh, 300); } catch (e) { toast(e.message, false); } };
@@ -426,6 +435,7 @@ function taskLine(t, { link = false } = {}) {
       : h('button', { class: 'check', 'aria-label': `완료: ${t.title}`, title: '완료', onclick: () => run(async () => { toast((await api(`/tasks/${t.id}/complete`, { request_key: key, done_date: today() })).message); }) }),
     h(link ? 'a' : 'span', { class: 'what', href: link ? '#day/' + t.due_date : null }, t.title), badges(t, !link),
     h('span', { class: 'muted small mins' }, `${t.actual_min}/${t.estimate_min}분`),
+    onLog && h('button', { type: 'button', class: 'link-btn small', 'aria-label': `실행 기록 남기기: ${t.title}`, title: '이 할 일을 얼마나 했는지 기록', onclick: () => onLog(t.id) }, '기록'),
     h('button', { type: 'button', class: 'link-btn small', 'aria-label': `수정: ${t.title}`, onclick: () => { edit.hidden = !edit.hidden; } }, '수정'),
     edit);
 }
@@ -447,15 +457,16 @@ function stats(r, base, metric, scope = '이날 마감인 할 일') {
   const basis = h('p', { class: 'basis' }, `${scope}을 기준으로 집계합니다.`);
   if (!r.planned) { // 집계할 할 일이 없으면 0만 늘어놓지 않고 이유를 알려 준다
     return h('div', { class: 'summary empty' }, basis, h('p', { class: 'empty-note' }, `${scope}이 없습니다.`),
-      h('p', { class: 'hint' }, scope === '이날 마감인 할 일' ? '다른 날 마감인 할 일의 실행 기록은 위 DO에서 확인할 수 있습니다.' : '「할 일」 탭에서 이 계획의 할 일을 추가해 보세요.'));
+      h('p', { class: 'hint' }, scope === '이날 마감인 할 일' ? '다른 날 마감인 할 일의 실행 기록은 위 「실행 기록」에서 확인할 수 있습니다.' : '「할 일」 탭에서 이 계획의 할 일을 추가해 보세요.'));
   }
-  const gap = r.diff === 0 ? '예상과 같습니다' : `예상보다 ${Math.abs(r.diff)}분 ${r.diff > 0 ? '더 걸렸습니다' : '덜 걸렸습니다'}`;
-  return h('div', { class: 'summary' }, basis,
+  const gap = r.diff === 0 ? '예상과 같았어요' : `예상보다 ${Math.abs(r.diff)}분 ${r.diff > 0 ? '더 걸렸어요' : '덜 걸렸어요'}`;
+  const key = `${r.done === r.planned ? '할 일을 모두 완료했어요.' : `할 일 ${r.planned}개 중 ${r.done}개를 완료했어요.`}${r.actual || r.estimate ? ' ' + gap + '.' : ''}`;
+  return h('div', { class: 'summary' }, basis, h('p', { class: 'key-line' }, key),
     h('p', {}, '할 일 ', n('planned'), '개 중 ', n('done'), '개 완료', h('span', { class: 'dim' }, ' · 지연 '), n('delayed'), h('span', { class: 'dim' }, ' · 막힘 '), n('blocked')),
     h('p', {}, '예상 ', n('estimate'), '분', h('span', { class: 'dim' }, ' / '), '실제 ', n('actual'), '분'),
-    h('p', { class: 'diff' }, '시간 차이 ', h('b', {}, (r.diff > 0 ? '+' : '') + r.diff + '분'), h('span', { class: 'dim' }, ` · ${gap}`)),
+    h('p', { class: 'diff' }, '시간 차이 ', h('b', {}, (r.diff > 0 ? '+' : '') + r.diff + '분'), h('span', { class: 'dim' }, ' (실제 − 예상)')),
     h('p', { class: 'hint' }, '밑줄 친 숫자를 누르면 관련 기록을 볼 수 있습니다.'),
-    h('p', { class: 'terms' }, '지연: 마감일이 지났는데 끝나지 않은 할 일 · 막힘: 한 일 기록에 막힌 점을 적은 할 일'));
+    h('p', { class: 'terms' }, '지연: 마감일이 지났는데 끝나지 않은 할 일 · 막힘: 실행 기록에 막힌 점을 적은 할 일'));
 }
 
 async function evidence(path, metric) {

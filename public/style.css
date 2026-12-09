@@ -518,3 +518,8 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .summary a.num { cursor: pointer; border-radius: 3px; transition: background .12s; }
 .summary a.num:hover, .summary a.num:focus-visible { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: 1px; }
 .tight { margin: 4px 0 0; }
+
+/* 처음 쓰는 사람을 위한 안내 줄·핵심 문장 (GPT 제안) */
+.how { margin: 2px 0 8px; font-size: 12px; color: var(--muted); }
+.summary .key-line { margin: 2px 0 10px; font-size: 15px; font-weight: 600; color: var(--text); }
+.tasks .link-btn.small { white-space: nowrap; }
