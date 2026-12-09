@@ -356,7 +356,9 @@ async function dayView({ date, metric }) {
   // 할 일 줄의 「기록」 버튼: 실행 기록 폼을 열고 그 할 일을 미리 골라 준다
   const openLog = (taskId) => {
     const d = document.querySelector('.do-log'); if (!d) return;
-    d.hidden = false; d.querySelector('[name=task_id]').value = String(taskId);
+    const sel = d.querySelector('[name=task_id]');
+    if (sel.value !== String(taskId)) d.querySelector('form').reset(); // 다른 할 일로 바꾸면 먼저 적던 값·완료 체크는 지운다
+    d.hidden = false; sel.value = String(taskId);
     d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); d.querySelector('[name=minutes]').focus({ preventScroll: true });
   };
 
@@ -396,16 +398,27 @@ async function dayView({ date, metric }) {
       allTasks.length ? h('div', { class: 'do-log', hidden: true }, // 위 할 일 줄의 「기록」 버튼을 누르면 나타난다
         h('form', { class: 'stack', onsubmit: submitter(async (d, f) => {
           const { task_id, mark_done, ...rest } = d;
-          await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date });
+          const btn = f.querySelector('button:not([type=button])');
+          if (btn.disabled) return; // 연속으로 눌러도 기록이 두 번 저장되지 않게
+          btn.disabled = true;
+          try {
+            // 시작·종료 시각은 보고 있는 일기 날짜 안에서만(서버는 시작 시각의 날짜에 저장하므로)
+            if (rest.started_at && rest.started_at.slice(0, 10) !== date) throw new Error(`시작 시각은 이 일기 날짜(${md(date)})로 적어 주세요. 다른 날짜는 그 날의 일기에 저장됩니다`);
+            await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date });
+          } catch (e) { btn.disabled = false; throw e; }
           // 기록하면서 끝났다고 표시하면 기존 완료 처리를 그대로 부른다(이미 완료된 할 일은 건너뜀)
           const t = allTasks.find((x) => String(x.id) === task_id), finish = mark_done && t && !t.done;
-          if (finish) await api(`/tasks/${task_id}/complete`, { request_key: crypto.randomUUID(), done_date: today() });
-          f.reset(); toast(finish ? '기록하고 완료로 표시했습니다' : '기록했습니다'); render();
+          let finished = false;
+          if (finish) {
+            try { await api(`/tasks/${task_id}/complete`, { request_key: crypto.randomUUID(), done_date: today() }); finished = true; }
+            catch (e) { toast('기록은 저장했지만 완료 처리는 되지 않았어요. 할 일 앞 체크로 완료해 주세요', false); }
+          }
+          f.reset(); btn.disabled = false; if (!finish || finished) toast(finished ? '기록하고 완료로 표시했습니다' : '기록했습니다'); render();
         }) },
         field('할 일', h('select', { name: 'task_id', required: true }, allTasks.map((t) => h('option', { value: t.id }, t.title)))),
         h('div', { class: 'grid2' },
-          field('시작 시각', h('input', { type: 'datetime-local', name: 'started_at', value: '' })),
-          field('종료 시각', h('input', { type: 'datetime-local', name: 'ended_at', value: '' }))),
+          field('시작 시각', h('input', { type: 'datetime-local', name: 'started_at', value: '', min: date + 'T00:00', max: date + 'T23:59' })),
+          field('종료 시각', h('input', { type: 'datetime-local', name: 'ended_at', value: '', min: date + 'T00:00', max: addDays(date, 1) + 'T23:59' }))),
         field('걸린 시간(분) — 시작·종료를 적으면 비워도 됩니다', h('input', { type: 'number', name: 'minutes', min: 1, step: 1 })),
         field('무엇을 했나요', h('input', { name: 'note', maxlength: 1000 })),
         field('막힌 점 (선택)', h('input', { name: 'blocked_reason', maxlength: 500 })),
