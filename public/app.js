@@ -630,7 +630,7 @@ async function plansView({ planId, metric }) {
   const picker = h('select', { class: 'plan-pick', 'aria-label': '계획 고르기', onchange: (e) => { location.hash = '#plans/' + e.target.value; } },
     plans.map((p) => h('option', { value: p.id, selected: String(p.id) === planId }, `${p.title} (${ymd(p.start_date)} – ${ymd(p.end_date)})`)));
   const right = [
-    picker,
+    h('div', { class: 'plan-nav' }, h('a', { class: 'btn small back-btn', href: '#plans', 'aria-label': '계획 목록으로 돌아가기' }, '‹ 목록'), picker),
     h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title, plan.closed_at && h('span', { class: 'chip closed-chip' }, '끝남')), plan.goal && h('p', { class: 'muted' }, plan.goal),
       h('p', { class: 'plan-facts small' }, h('span', { class: 'chip prio' + plan.priority }, '우선순위 ' + PRIORITY[plan.priority]), h('span', { class: 'chip' }, `예상 ${plan.estimate_min}분`), plan.success_criteria && h('span', {}, ' 성공 기준: ', h('b', {}, plan.success_criteria))),
       plan.carried_improvement && h('p', { class: 'carry-note' }, `지난 회고(「${plan.carried_from_title}」)에서 가져온 개선점: ${plan.carried_improvement}`)),

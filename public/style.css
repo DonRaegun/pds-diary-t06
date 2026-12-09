@@ -498,3 +498,6 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .trash-row b { flex: 1 1 120px; font: 700 15px var(--serif); overflow-wrap: anywhere; }
 .plan-actions { display: flex; justify-content: space-between; align-items: center; margin: 12px 0 4px; }
 .closed-chip { margin-left: 8px; vertical-align: middle; }
+.plan-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.plan-nav .plan-pick { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
+.plan-nav .back-btn { flex: none; white-space: nowrap; min-height: 36px; display: inline-flex; align-items: center; }
