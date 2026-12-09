@@ -525,8 +525,9 @@ async function calendarView({ month }) {
 
 function planFields(p = {}) {
   return [
+    h('p', { class: 'req-note' }, '* 표시는 꼭 입력해야 하는 칸입니다.'),
     field('계획 이름', h('input', { name: 'title', required: true, maxlength: 200, value: p.title ?? '', placeholder: '예: 12월 기말고사 준비' })),
-    field('목표', h('textarea', { name: 'goal', rows: 2, maxlength: 1000 }, p.goal ?? '')),
+    field('목표 (선택)', h('textarea', { name: 'goal', rows: 2, maxlength: 1000 }, p.goal ?? '')),
     field('성공 기준 (어떻게 되면 성공인가요?)', h('textarea', { name: 'success_criteria', rows: 2, required: true, maxlength: 1000, placeholder: '예: 모의고사 80점 이상' }, p.success_criteria ?? '')),
     h('div', { class: 'grid2' },
       field('우선순위', prioSelect(p.priority ?? 2)),

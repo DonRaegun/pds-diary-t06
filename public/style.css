@@ -335,8 +335,9 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
   box-shadow: inset 0 0 0 1px var(--line); }
 
 @media (max-width: 900px) {
-  .page .week { margin: -8px 0 12px; overflow-x: auto; justify-content: flex-start; }
-  .page .wk { flex: none; width: 40px; }
+  .page .week { margin: -8px -14px 12px; justify-content: space-between; } /* 좁은 화면에서도 날짜 7개와 화살표가 모두 보이게 */
+  .page .wk { flex: 1 1 0; width: auto; min-width: 0; }
+  .page .arrow { width: 36px; }
   .ribbon, .ribbon.today, .ribbon.past, .ribbon.future { left: auto; right: 28px; }
 }
 /* 휴대폰: 책갈피는 책 위 가로 탭(flex 항목이라 z-index가 먹으므로 되돌림) */
@@ -526,3 +527,7 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 
 /* 하루 기준 / 계획 전체 기준 구분 */
 .basis-tag { display: inline-block; padding: 1px 8px; margin-right: 4px; border-radius: 999px; font-size: 11px; background: var(--accent-soft); color: var(--accent); }
+
+/* 꼭 입력해야 하는 칸에는 * 를 자동으로 붙인다 */
+.field:has(:required) > span::after { content: ' *'; color: var(--ribbon); font-weight: 700; }
+.req-note { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
