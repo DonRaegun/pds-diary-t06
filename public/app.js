@@ -442,13 +442,20 @@ function badges(t, withPlan = true) {
 const LABELS = { planned: '할 일', done: '완료', delayed: '지연', blocked: '막힘', estimate: '예상(분)', actual: '실제(분)' };
 
 // 돌아보기 숫자를 문장으로. 숫자마다 근거 목록 링크(과제 요구)
-function stats(r, base, metric) {
+function stats(r, base, metric, scope = '이날 마감인 할 일') {
   const n = (k) => h('a', { class: 'num' + (k === metric ? ' on' : ''), href: k === metric ? base : `${base}/${k}`, 'aria-label': `${LABELS[k]} ${r[k]} · 근거 보기` }, r[k]);
-  return h('div', { class: 'summary' },
+  const basis = h('p', { class: 'basis' }, `${scope}을 기준으로 집계합니다.`);
+  if (!r.planned) { // 집계할 할 일이 없으면 0만 늘어놓지 않고 이유를 알려 준다
+    return h('div', { class: 'summary empty' }, basis, h('p', { class: 'empty-note' }, `${scope}이 없습니다.`),
+      h('p', { class: 'hint' }, scope === '이날 마감인 할 일' ? '다른 날 마감인 할 일의 실행 기록은 위 DO에서 확인할 수 있습니다.' : '「할 일」 탭에서 이 계획의 할 일을 추가해 보세요.'));
+  }
+  const gap = r.diff === 0 ? '예상과 같습니다' : `예상보다 ${Math.abs(r.diff)}분 ${r.diff > 0 ? '더 걸렸습니다' : '덜 걸렸습니다'}`;
+  return h('div', { class: 'summary' }, basis,
     h('p', {}, '할 일 ', n('planned'), '개 중 ', n('done'), '개 완료', h('span', { class: 'dim' }, ' · 지연 '), n('delayed'), h('span', { class: 'dim' }, ' · 막힘 '), n('blocked')),
     h('p', {}, '예상 ', n('estimate'), '분', h('span', { class: 'dim' }, ' / '), '실제 ', n('actual'), '분'),
-    h('p', { class: 'diff' }, '차이 ', h('b', {}, (r.diff > 0 ? '+' : '') + r.diff + '분'), h('span', { class: 'dim' }, ' (실제 − 예상)')),
-    h('p', { class: 'hint' }, '숫자를 누르면 근거가 나옵니다'));
+    h('p', { class: 'diff' }, '시간 차이 ', h('b', {}, (r.diff > 0 ? '+' : '') + r.diff + '분'), h('span', { class: 'dim' }, ` · ${gap}`)),
+    h('p', { class: 'hint' }, '밑줄 친 숫자를 누르면 관련 기록을 볼 수 있습니다.'),
+    h('p', { class: 'terms' }, '지연: 마감일이 지났는데 끝나지 않은 할 일 · 막힘: 한 일 기록에 막힌 점을 적은 할 일'));
 }
 
 async function evidence(path, metric) {
@@ -606,10 +613,10 @@ async function plansView({ planId, metric }) {
   const plan = await api('/plans/' + planId);
   const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}${o.success_criteria ? ' · 성공 기준: ' + o.success_criteria : ''}${o.priority ? ' · 우선순위 ' + PRIORITY[o.priority] : ''}${o.estimate_min != null ? ' · 예상 ' + o.estimate_min + '분' : ''}`; };
   const reviewPanel = h('div', { class: 'tab-panel' },
-    section('See', '이 계획 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null,
+    section('See', '이 계획 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric, '이 계획에 속한 할 일'), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null,
       h('form', { class: 'improve', onsubmit: submitter(async (d) => { await api(`/plans/${plan.id}/improvement`, d, 'PUT'); toast('개선점을 저장했습니다'); render(); }) },
-        field('다음 계획에 반영할 개선점 한 줄', h('input', { name: 'improvement', required: true, maxlength: 300, value: plan.improvement, placeholder: '예: 마감 전날에는 30분 여유를 둔다' })),
-        h('div', { class: 'row-between' }, plan.improvement ? h('a', { class: 'btn small', href: `#plans/new/from-${plan.id}` }, '이 개선점으로 다음 계획 만들기') : h('span', { class: 'muted small' }, '저장하면 다음 계획으로 이어 만들 수 있습니다'), h('button', { class: 'link-btn' }, '저장')))));
+        field('다음에는 어떻게 개선할까요? 이번 계획에서 아쉬웠던 점을 한 줄로 남겨 보세요', h('input', { name: 'improvement', required: true, maxlength: 300, value: plan.improvement, placeholder: '예: 예상 시간에 여유를 10분 더 두기' })),
+        h('div', { class: 'row-between' }, plan.improvement ? h('div', {}, h('a', { class: 'btn small', href: `#plans/new/from-${plan.id}` }, '개선점을 반영해 다음 계획 작성'), h('p', { class: 'muted small tight' }, '저장한 개선점을 다음 계획 작성 폼으로 가져옵니다. 바로 만들어지지는 않아요.')) : h('span', { class: 'muted small' }, '저장하면 다음 계획으로 이어 만들 수 있습니다'), h('button', { class: 'link-btn' }, '저장')))));
   const tasksPanel = h('div', { class: 'tab-panel', hidden: true }, await taskBrowser(plan));
   const historyPanel = h('div', { class: 'tab-panel', hidden: true },
     section('History', `수정 이력 ${plan.revisions.length}건`, h('ol', { class: 'history' }, plan.revisions.map((r) => h('li', {},

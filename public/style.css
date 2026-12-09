@@ -509,3 +509,12 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .plan-list-page .pager { margin-top: auto; padding-top: 16px; padding-bottom: 14px; }
 @media (max-height: 820px) { .plan-list-page .plan-list a, .plan-list-page .plan-list .trash-row { min-height: 44px; } }
 @media (min-height: 880px) { .plan-list-page .plan-list a, .plan-list-page .plan-list .trash-row { min-height: 66px; } }
+
+/* 돌아보기: 집계 기준·빈 상태·클릭 안내 (GPT 제안) */
+.summary .basis { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.summary .empty-note { margin: 4px 0; font-size: 15px; }
+.summary .hint, .summary .terms { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.summary .terms { margin-top: 4px; }
+.summary a.num { cursor: pointer; border-radius: 3px; transition: background .12s; }
+.summary a.num:hover, .summary a.num:focus-visible { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: 1px; }
+.tight { margin: 4px 0 0; }
