@@ -482,3 +482,4 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .plan-list::-webkit-scrollbar, .sort-note + .tasks::-webkit-scrollbar { width: 5px; }
 .plan-list::-webkit-scrollbar-thumb, .sort-note + .tasks::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
 .task-tools { gap: 8px; }
+.tall .plan-list { max-height: 400px; }

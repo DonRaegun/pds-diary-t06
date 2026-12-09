@@ -570,7 +570,7 @@ async function plansView({ planId, metric }) {
   ];
   const list = section('List', `내 계획 ${plans.length}개`, plans.length ? h('ul', { class: 'plan-list' }, plans.map((p) => h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' },
     h('b', {}, p.title), h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`))))) : h('p', { class: 'muted' }, '아직 계획이 없습니다. 왼쪽에서 새로 만들어 보세요.'));
-  if (!planId || planId === 'new') return { left, right: [list, h('p', { class: 'muted empty-page' }, from ? `「${from.title}」에서 정한 개선점을 반영한 다음 계획을 만듭니다.` : '목록에서 계획을 고르면 여기에 자세히 나옵니다.')] };
+  if (!planId || planId === 'new') return { left, right: [list.classList.add('tall') || list, h('p', { class: 'muted empty-page' }, from ? `「${from.title}」에서 정한 개선점을 반영한 다음 계획을 만듭니다.` : '목록에서 계획을 고르면 여기에 자세히 나옵니다.')] };
 
   const plan = await api('/plans/' + planId);
   const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}${o.success_criteria ? ' · 성공 기준: ' + o.success_criteria : ''}${o.priority ? ' · 우선순위 ' + PRIORITY[o.priority] : ''}${o.estimate_min != null ? ' · 예상 ' + o.estimate_min + '분' : ''}`; };
