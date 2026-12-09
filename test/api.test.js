@@ -282,3 +282,33 @@ test('계획 끝내기·다시 열기·삭제 표시·복구', async () => {
   assert.equal((await call(`/api/plans/${a.id}/restore`, {})).status, 404); // 이미 복구됨
   assert.equal((await call('/api/plans?status=zzz')).status, 400);
 });
+
+test('지난 계획이 삭제돼도 개선점을 가져온 계획은 그대로 보인다', async () => {
+  const a = (await call('/api/plans', { ...plan, title: '출처 A' })).body;
+  await call(`/api/plans/${a.id}/improvement`, { improvement: '일찍 시작하기' }, 'PUT');
+  const b = (await call('/api/plans', { ...plan, title: '이어받은 B', from_plan_id: a.id })).body;
+  await call(`/api/plans/${a.id}`, undefined, 'DELETE');
+  const got = await call(`/api/plans/${b.id}`);
+  assert.equal(got.status, 200);
+  assert.deepEqual([got.body.carried_from_title, got.body.carried_improvement], ['출처 A', '일찍 시작하기']);
+  assert.equal((await call(`/api/plans/${b.id}`, { ...plan, title: '이어받은 B 수정', reason: '확인' }, 'PUT')).status, 200);
+  const ex = (await call('/api/export')).body;
+  assert.ok(ex.plans.some((p) => p.id === a.id && p.deleted_at)); // 내보내기에는 남지만
+  assert.ok(!ex.reviews.some((r) => r.plan_id === a.id)); // 돌아보기 숫자에서는 빠진다
+});
+
+test('계획을 동시에 여러 번 삭제해도 복구하면 할 일이 모두 돌아온다', async () => {
+  const p = (await call('/api/plans', { ...plan, title: '동시 삭제' })).body;
+  const t = await mkTask({ plan_id: p.id, title: '묶인 할 일', due_date: '2026-11-03' });
+  const r = await Promise.all([1, 2, 3].map(() => call(`/api/plans/${p.id}`, undefined, 'DELETE')));
+  assert.ok(r.some((x) => x.status === 200) && r.every((x) => x.status === 200 || x.status === 404), r.map((x) => x.status).join());
+  await call(`/api/plans/${p.id}/restore`, {});
+  assert.equal((await call(`/api/plans/${p.id}`)).body.tasks.some((x) => x.id === t.id), true);
+});
+
+test('끝난 계획을 삭제했다 복구하면 끝난 상태로 돌아온다', async () => {
+  const p = (await call('/api/plans', { ...plan, title: '끝난 뒤 삭제' })).body;
+  await call(`/api/plans/${p.id}/close`, {});
+  await call(`/api/plans/${p.id}`, undefined, 'DELETE');
+  assert.ok((await call(`/api/plans/${p.id}/restore`, {})).body.closed_at);
+});

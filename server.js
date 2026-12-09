@@ -75,7 +75,8 @@ export function createApp(db) {
   const planFields = (p) => ({ title: p.title, goal: p.goal, success_criteria: p.success_criteria, priority: p.priority, estimate_min: p.estimate_min, start_date: p.start_date, end_date: p.end_date });
   async function planOut(pid) {
     const p = await plan(pid);
-    return { ...p, carried_from_title: p.carried_from_plan_id ? (await plan(p.carried_from_plan_id)).title : null };
+    const src = p.carried_from_plan_id ? await q('SELECT title FROM plans WHERE id = ?').get(p.carried_from_plan_id) : null; // 출처가 삭제됐어도 제목은 보인다
+    return { ...p, carried_from_title: src?.title ?? null };
   }
 
   // 할 일 목록 + 상태(완료·지연·막힘·실제 분·태그). 지운 할 일은 어디에도 나오지 않는다
@@ -170,7 +171,8 @@ export function createApp(db) {
     // 삭제는 표시만(deleted_at). 아직 지워지지 않은 할 일에 같은 시각을 찍어, 복구할 때 그 할 일만 되살린다
     ['DELETE', /^\/api\/plans\/(\d+)$/, async ([pid]) => {
       await plan(pid); const t = now();
-      await batch([['UPDATE plans SET deleted_at = ? WHERE id = ?', t, pid], ['UPDATE tasks SET deleted_at = ? WHERE plan_id = ? AND deleted_at IS NULL', t, pid]]);
+      const [u] = await batch([['UPDATE plans SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', t, pid], ['UPDATE tasks SET deleted_at = ? WHERE plan_id = ? AND deleted_at IS NULL AND changes() > 0', t, pid]]);
+      if (!u.rowsAffected) throw new HttpError(404, '없는 계획입니다'); // 동시에 먼저 삭제됨
       return { id: Number(pid), deleted: true, message: '계획을 삭제했습니다. 삭제한 계획에서 복구할 수 있습니다' };
     }],
     ['POST', /^\/api\/plans\/(\d+)\/restore$/, async ([pid]) => {
@@ -330,7 +332,7 @@ export function createApp(db) {
       return { schema: 'pds-schema-v2', exported_at: now(), timezone: 'Asia/Seoul',
         plans, plan_revisions: await all('plan_revisions'), tasks: await all('tasks'), task_tags: await all('task_tags', 'task_id, tag'),
         work_logs: await all('work_logs'), completions: await all('completions'), diary_entries: await all('diary_entries'),
-        reviews: await Promise.all(plans.map(async (p) => ({ plan_id: p.id, ...review(await tasksOf(p.id)) }))) };
+        reviews: await Promise.all(plans.filter((p) => !p.deleted_at).map(async (p) => ({ plan_id: p.id, ...review(await tasksOf(p.id)) }))) };
     }],
   ];
 

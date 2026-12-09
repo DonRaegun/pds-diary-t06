@@ -590,7 +590,7 @@ async function plansView({ planId, metric }) {
     const info = (p) => h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`);
     const row = (p) => planStatus === 'deleted'
       ? h('li', {}, h('div', { class: 'row-between trash-row' }, h('b', {}, p.title), info(p),
-        h('button', { type: 'button', class: 'link-btn', onclick: async () => { try { await api(`/plans/${p.id}/restore`, {}); toast('계획을 복구했습니다. 할 일도 함께 돌아왔습니다'); planStatus = 'open'; render(); } catch (e) { toast(e.message, false); } } }, '복구')))
+        h('button', { type: 'button', class: 'link-btn', onclick: async () => { try { const back = await api(`/plans/${p.id}/restore`, {}); toast('계획을 복구했습니다. 할 일도 함께 돌아왔습니다'); planStatus = back.closed_at ? 'closed' : 'open'; render(); } catch (e) { toast(e.message, false); } } }, '복구')))
       : h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' }, h('b', {}, p.title), info(p)));
     const none = plans.length || trashed.length ? (planQ ? '찾는 계획이 없습니다.' : `${GROUP_NAME[planStatus]} 계획이 없습니다.`) : '아직 계획이 없습니다. 왼쪽에서 새로 만들어 보세요.';
     ul.replaceChildren(...(hit.length ? hit.slice((planPage - 1) * PLANS_PER, planPage * PLANS_PER).map(row) : [h('li', { class: 'muted' }, none)]));
