@@ -508,3 +508,4 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .plan-list-page .plan-list a, .plan-list-page .plan-list .trash-row { min-height: 56px; }
 .plan-list-page .pager { margin-top: auto; padding-top: 16px; padding-bottom: 14px; }
 @media (max-height: 820px) { .plan-list-page .plan-list a, .plan-list-page .plan-list .trash-row { min-height: 44px; } }
+@media (min-height: 880px) { .plan-list-page .plan-list a, .plan-list-page .plan-list .trash-row { min-height: 66px; } }
