@@ -478,3 +478,7 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .task-tools select { flex: 1 1 calc(33% - 6px); }
 .task-tools input[type=search] { flex: 1 1 100%; }
 .sort-note + .tasks { max-height: 270px; }
+.plan-list, .sort-note + .tasks { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.plan-list::-webkit-scrollbar, .sort-note + .tasks::-webkit-scrollbar { width: 5px; }
+.plan-list::-webkit-scrollbar-thumb, .sort-note + .tasks::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+.task-tools { gap: 8px; }
