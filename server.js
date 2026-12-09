@@ -59,7 +59,7 @@ const TIE = 't.due_date ASC, t.priority ASC, t.id ASC';
 
 export function createApp(db) {
   const { q, batch } = db;
-  const plan = async (pid) => (await q('SELECT * FROM plans WHERE id = ?').get(pid)) ?? (() => { throw new HttpError(404, '없는 계획입니다'); })();
+  const plan = async (pid) => (await q('SELECT * FROM plans WHERE id = ? AND deleted_at IS NULL').get(pid)) ?? (() => { throw new HttpError(404, '없는 계획입니다'); })();
   const task = async (tid) => (await q('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(tid)) ?? (() => { throw new HttpError(404, '없는 할 일입니다'); })();
 
   function planInput(b) {
@@ -121,7 +121,13 @@ export function createApp(db) {
   }
 
   const routes = [
-    ['GET', /^\/api\/plans$/, () => q('SELECT * FROM plans ORDER BY start_date DESC, id DESC').all()],
+    // ?status=open(진행 중) | closed(끝남) | deleted(삭제 표시) — 없으면 삭제하지 않은 계획 전부
+    ['GET', /^\/api\/plans$/, async (_, __, sp) => {
+      const st = sp.get('status') ?? '';
+      const where = { '': 'deleted_at IS NULL', open: 'deleted_at IS NULL AND closed_at IS NULL', closed: 'deleted_at IS NULL AND closed_at IS NOT NULL', deleted: 'deleted_at IS NOT NULL' }[st];
+      if (!where) bad('status는 open·closed·deleted 중 하나여야 합니다');
+      return q(`SELECT * FROM plans WHERE ${where} ORDER BY start_date DESC, id DESC`).all();
+    }],
     // 계획과 첫 이력은 한 트랜잭션(batch)으로: 이력은 방금 넣은 계획 id(last_insert_rowid)를 쓴다
     ['POST', /^\/api\/plans$/, async (_, b) => {
       const p = planInput(b), t = now();
@@ -156,6 +162,21 @@ export function createApp(db) {
         ['INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) SELECT ?,?,?,?,? WHERE changes() > 0', pid, JSON.stringify(before), JSON.stringify(planFields(p)), reason, t],
       ]);
       if (!u.rowsAffected) throw new HttpError(409, '그사이 다른 곳에서 이 계획을 고쳤습니다. 새로고침한 뒤 다시 고쳐 주세요');
+      return planOut(pid);
+    }],
+    // 끝내기(보관) / 다시 열기: 끝난 계획도 기록은 그대로이고, 목록에서 '끝남'으로 따로 모인다
+    ['POST', /^\/api\/plans\/(\d+)\/close$/, async ([pid]) => { await plan(pid); await q('UPDATE plans SET closed_at = COALESCE(closed_at, ?) WHERE id = ?').run(now(), pid); return planOut(pid); }],
+    ['POST', /^\/api\/plans\/(\d+)\/reopen$/, async ([pid]) => { await plan(pid); await q('UPDATE plans SET closed_at = NULL WHERE id = ?').run(pid); return planOut(pid); }],
+    // 삭제는 표시만(deleted_at). 아직 지워지지 않은 할 일에 같은 시각을 찍어, 복구할 때 그 할 일만 되살린다
+    ['DELETE', /^\/api\/plans\/(\d+)$/, async ([pid]) => {
+      await plan(pid); const t = now();
+      await batch([['UPDATE plans SET deleted_at = ? WHERE id = ?', t, pid], ['UPDATE tasks SET deleted_at = ? WHERE plan_id = ? AND deleted_at IS NULL', t, pid]]);
+      return { id: Number(pid), deleted: true, message: '계획을 삭제했습니다. 삭제한 계획에서 복구할 수 있습니다' };
+    }],
+    ['POST', /^\/api\/plans\/(\d+)\/restore$/, async ([pid]) => {
+      const p = await q('SELECT * FROM plans WHERE id = ? AND deleted_at IS NOT NULL').get(pid);
+      if (!p) throw new HttpError(404, '삭제한 계획이 아닙니다');
+      await batch([['UPDATE tasks SET deleted_at = NULL WHERE plan_id = ? AND deleted_at = ?', pid, p.deleted_at], ['UPDATE plans SET deleted_at = NULL WHERE id = ?', pid]]);
       return planOut(pid);
     }],
     // 회고에서 정한 개선점 한 줄 (계획 수정이 아니라 회고 기록이라 수정 이력에는 넣지 않는다)

@@ -493,3 +493,8 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 .plan-list a { min-height: 44px; align-items: center; }
 .plan-search { width: 100%; margin: 4px 0 8px; }
 .list-hint { margin: -4px 0 10px; font-size: 12px; }
+.plan-status { margin: 0 0 8px; } .plan-status .tab { padding: 5px 10px; font-size: 13px; }
+.trash-row { width: 100%; padding: 8px 4px; border-bottom: 1px dashed var(--line); gap: 10px; flex-wrap: wrap; }
+.trash-row b { flex: 1 1 120px; font: 700 15px var(--serif); overflow-wrap: anywhere; }
+.plan-actions { display: flex; justify-content: space-between; align-items: center; margin: 12px 0 4px; }
+.closed-chip { margin-left: 8px; vertical-align: middle; }

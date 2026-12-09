@@ -350,7 +350,7 @@ async function weekStrip(date) {
 async function dayView({ date, metric }) {
   const [day, plans, top] = await Promise.all([api('/days/' + date), api('/plans'), weekStrip(date)]);
   const e = day.entry ?? {};
-  const activePlans = plans.filter((p) => p.start_date <= date && date <= p.end_date);
+  const activePlans = plans.filter((p) => !p.closed_at && p.start_date <= date && date <= p.end_date);
   const allTasks = [...day.tasks, ...day.overdue];
 
   const left = [
@@ -520,7 +520,7 @@ function planFields(p = {}) {
 // 할 일 검색·거르기·정렬 (서버가 처리). 고른 값은 계획을 옮기기 전까지 기억한다
 const TF0 = { q: '', status: '', tag: '', priority: '', sort: 'due', dir: 'asc' };
 let tf = { ...TF0 }, tfPlan = null, tfPage = 1;
-let planQ = '', planPage = 1; // 계획 목록 검색어·쪽
+let planQ = '', planPage = 1, planStatus = 'open'; // 계획 목록 검색어·쪽
 const PER_PAGE = 3; // 한 쪽에 보이는 할 일 수
 const SORT_LABEL = { due: ['마감일', '빠른 순', '늦은 순'], priority: ['우선순위', '높은 것 먼저', '낮은 것 먼저'], estimate: ['예상 시간', '짧은 순', '긴 순'], title: ['이름', '가나다 순', '가나다 거꾸로'], created: ['등록', '오래된 순', '최근 순'] };
 
@@ -565,7 +565,7 @@ async function taskBrowser(plan) {
 }
 
 async function plansView({ planId, metric }) {
-  const plans = await api('/plans');
+  const [plans, trashed] = await Promise.all([api('/plans'), api('/plans?status=deleted')]);
   const fromId = planId === 'new' ? /^from-(\d+)$/.exec(metric)?.[1] : null;
   const from = fromId ? await api('/plans/' + fromId) : null;
   const create = h('form', { class: 'stack', onsubmit: submitter(async (d) => { const p = await api('/plans', { ...d, ...(from && { from_plan_id: from.id }) }); toast('계획을 만들었습니다'); location.hash = '#plans/' + p.id; }) },
@@ -575,22 +575,31 @@ async function plansView({ planId, metric }) {
     h('p', { class: 'muted small' }, '며칠~몇 주짜리 계획입니다. 일기에서 할 일을 추가할 때 계획을 고르면 오른쪽 목록에 모입니다.'),
     section('New', '새 계획', from && h('p', { class: 'carry-note' }, `「${from.title}」 회고의 개선점이 이 계획에 함께 기록됩니다: ${from.improvement}`), create),
   ];
-  // 계획 목록: 제목 검색 + 쪽당 6개 페이지 넘김 (계획이 늘어도 스크롤 없이)
+  // 계획 목록: 진행 중/끝남/삭제함 + 제목 검색 + 쪽당 6개 페이지 넘김 (계획이 늘어도 스크롤 없이)
   const PLANS_PER = 6;
+  const groups = { open: plans.filter((p) => !p.closed_at), closed: plans.filter((p) => p.closed_at), deleted: trashed };
+  const GROUP_NAME = { open: '진행 중', closed: '끝남', deleted: '삭제함' };
   const ul = h('ul', { class: 'plan-list' }), pg = h('nav', { class: 'pager', 'aria-label': '계획 쪽 넘기기' });
+  const statusBar = h('div', { class: 'tabs plan-status', role: 'tablist' }, Object.keys(GROUP_NAME).map((k) => h('button', { type: 'button', role: 'tab', 'data-k': k, class: 'tab', onclick: () => { planStatus = k; planPage = 1; drawPlans(); } }, `${GROUP_NAME[k]} ${groups[k].length}`)));
   const drawPlans = () => {
-    const hit = plans.filter((p) => p.title.toLowerCase().includes(planQ.toLowerCase()));
+    [...statusBar.children].forEach((b) => b.classList.toggle('on', b.dataset.k === planStatus));
+    const hit = groups[planStatus].filter((p) => p.title.toLowerCase().includes(planQ.toLowerCase()));
     const pages = Math.max(1, Math.ceil(hit.length / PLANS_PER));
     planPage = Math.min(Math.max(1, planPage), pages);
     const go = (n) => () => { planPage = n; drawPlans(); };
-    ul.replaceChildren(...(hit.length ? hit.slice((planPage - 1) * PLANS_PER, planPage * PLANS_PER).map((p) => h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' },
-      h('b', {}, p.title), h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`)))) : [h('li', { class: 'muted' }, plans.length ? '찾는 계획이 없습니다.' : '아직 계획이 없습니다. 왼쪽에서 새로 만들어 보세요.')]));
+    const info = (p) => h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`);
+    const row = (p) => planStatus === 'deleted'
+      ? h('li', {}, h('div', { class: 'row-between trash-row' }, h('b', {}, p.title), info(p),
+        h('button', { type: 'button', class: 'link-btn', onclick: async () => { try { await api(`/plans/${p.id}/restore`, {}); toast('계획을 복구했습니다. 할 일도 함께 돌아왔습니다'); planStatus = 'open'; render(); } catch (e) { toast(e.message, false); } } }, '복구')))
+      : h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' }, h('b', {}, p.title), info(p)));
+    const none = plans.length || trashed.length ? (planQ ? '찾는 계획이 없습니다.' : `${GROUP_NAME[planStatus]} 계획이 없습니다.`) : '아직 계획이 없습니다. 왼쪽에서 새로 만들어 보세요.';
+    ul.replaceChildren(...(hit.length ? hit.slice((planPage - 1) * PLANS_PER, planPage * PLANS_PER).map(row) : [h('li', { class: 'muted' }, none)]));
     pg.hidden = pages < 2;
     pg.replaceChildren(h('button', { type: 'button', 'aria-label': '이전 쪽', disabled: planPage <= 1, onclick: go(planPage - 1) }, '‹'), h('span', { 'aria-live': 'polite' }, `${planPage} / ${pages}`), h('button', { type: 'button', 'aria-label': '다음 쪽', disabled: planPage >= pages, onclick: go(planPage + 1) }, '›'));
   };
   drawPlans();
   const list = section('List', `내 계획 ${plans.length}개`, h('p', { class: 'muted small list-hint' }, '계획을 고르면 오른쪽에 자세히 나옵니다.'),
-    plans.length > PLANS_PER && h('input', { type: 'search', class: 'plan-search', placeholder: '계획 검색 (제목)', 'aria-label': '계획 검색', value: planQ, oninput: (e) => { planQ = e.target.value; planPage = 1; drawPlans(); } }), ul, pg);
+    statusBar, h('input', { type: 'search', class: 'plan-search', placeholder: '계획 검색 (제목)', 'aria-label': '계획 검색', value: planQ, oninput: (e) => { planQ = e.target.value; planPage = 1; drawPlans(); } }), ul, pg);
   if (!planId || planId === 'new') return { left, right: [list, from && h('p', { class: 'carry-note' }, `「${from.title}」에서 정한 개선점을 반영한 다음 계획을 만듭니다.`)] };
 
   const plan = await api('/plans/' + planId);
@@ -606,6 +615,10 @@ async function plansView({ planId, metric }) {
       h('div', { class: 'row-between' }, h('b', {}, r.reason), h('span', { class: 'muted small' }, fmtTime(r.changed_at))),
       r.before_json && h('p', { class: 'before' }, show(r.before_json)),
       h('p', {}, show(r.after_json)))))),
+    h('div', { class: 'plan-actions' },
+      h('button', { type: 'button', class: 'btn small', onclick: async () => { try { await api(`/plans/${plan.id}/${plan.closed_at ? 'reopen' : 'close'}`, {}); toast(plan.closed_at ? '계획을 다시 열었습니다' : '계획을 끝냈습니다. 「끝남」에서 볼 수 있습니다'); planStatus = plan.closed_at ? 'open' : 'closed'; location.hash = '#plans'; } catch (e) { toast(e.message, false); } } }, plan.closed_at ? '계획 다시 열기' : '계획 끝내기'),
+      h('button', { type: 'button', class: 'link-btn danger-text', onclick: async () => { if (!confirm(`「${plan.title}」 계획을 삭제할까요?
+할 일도 함께 사라지지만 「삭제함」에서 복구할 수 있고, 내보내기 파일에는 삭제 표시로 남습니다.`)) return; try { await api('/plans/' + plan.id, undefined, 'DELETE'); toast('계획을 삭제했습니다. 「삭제함」에서 복구할 수 있습니다'); planStatus = 'deleted'; location.hash = '#plans'; } catch (e) { toast(e.message, false); } } }, '계획 삭제')),
     h('details', { class: 'more' }, h('summary', {}, '계획 수정하기 (이력에 남습니다)'),
       h('form', { class: 'stack', onsubmit: submitter(async (d) => { await api('/plans/' + plan.id, d, 'PUT'); toast('계획을 수정했습니다. 수정 이력에 남았습니다'); render(); }) },
         planFields(plan), field('수정 이유', h('input', { name: 'reason', required: true, maxlength: 500, placeholder: '예: 시험 날짜 변경' })),
@@ -618,7 +631,7 @@ async function plansView({ planId, metric }) {
     plans.map((p) => h('option', { value: p.id, selected: String(p.id) === planId }, `${p.title} (${ymd(p.start_date)} – ${ymd(p.end_date)})`)));
   const right = [
     picker,
-    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title), plan.goal && h('p', { class: 'muted' }, plan.goal),
+    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title, plan.closed_at && h('span', { class: 'chip closed-chip' }, '끝남')), plan.goal && h('p', { class: 'muted' }, plan.goal),
       h('p', { class: 'plan-facts small' }, h('span', { class: 'chip prio' + plan.priority }, '우선순위 ' + PRIORITY[plan.priority]), h('span', { class: 'chip' }, `예상 ${plan.estimate_min}분`), plan.success_criteria && h('span', {}, ' 성공 기준: ', h('b', {}, plan.success_criteria))),
       plan.carried_improvement && h('p', { class: 'carry-note' }, `지난 회고(「${plan.carried_from_title}」)에서 가져온 개선점: ${plan.carried_improvement}`)),
     tabs, reviewPanel, tasksPanel, historyPanel,

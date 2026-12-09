@@ -248,3 +248,37 @@ test('스키마 계약(contracts/pds-schema-v2.json)의 표·항목이 실제 DB
     assert.deepEqual(Object.keys(cols).filter((k) => !k.startsWith('_')).sort(), real, table);
   }
 });
+
+test('계획 끝내기·다시 열기·삭제 표시·복구', async () => {
+  const mk = async (title) => (await call('/api/plans', { ...plan, title })).body;
+  const a = await mk('A 계획'), b = await mk('B 계획');
+  const t = await mkTask({ plan_id: a.id, title: 'A의 할 일', due_date: '2026-11-03' });
+  const names = async (qs = '') => (await call('/api/plans' + qs)).body.filter((p) => [a.id, b.id].includes(p.id)).map((p) => p.title); // 다른 시험이 만든 계획은 제외
+  // 끝내기 → 끝남에만 보이고, 기록은 그대로
+  assert.ok((await call(`/api/plans/${a.id}/close`, {})).body.closed_at);
+  assert.deepEqual(await names('?status=open'), ['B 계획']);
+  assert.deepEqual(await names('?status=closed'), ['A 계획']);
+  assert.equal((await call(`/api/plans/${a.id}`)).body.tasks.length, 1);
+  assert.equal((await call(`/api/plans/${a.id}/reopen`, {})).body.closed_at, null);
+  assert.equal((await names('?status=closed')).length, 0);
+  // 삭제 표시 → 목록·상세·할 일 집계에서 빠지고 삭제한 계획에 남는다
+  assert.equal((await call(`/api/plans/${a.id}`, undefined, 'DELETE')).status, 200);
+  assert.deepEqual(await names(), ['B 계획']);
+  assert.deepEqual(await names('?status=deleted'), ['A 계획']);
+  assert.equal((await call(`/api/plans/${a.id}`)).status, 404);
+  assert.equal((await call(`/api/days/2026-11-03`)).body.tasks.some((x) => x.id === t.id), false);
+  assert.equal((await call('/api/plans/' + a.id, undefined, 'DELETE')).status, 404); // 두 번 지울 수 없다
+  // 내보내기에는 삭제 표시와 함께 남는다
+  const ex = (await call('/api/export')).body;
+  assert.ok(ex.plans.find((p) => p.id === a.id).deleted_at && ex.tasks.find((x) => x.id === t.id).deleted_at);
+  // 복구 → 계획과 함께 지워진 할 일도 되살아난다. 따로 지운 할 일은 그대로 지워져 있다
+  const own = await mkTask({ plan_id: b.id, title: '따로 지움', due_date: '2026-11-03' });
+  await call(`/api/tasks/${own.id}`, undefined, 'DELETE');
+  await call(`/api/plans/${b.id}`, undefined, 'DELETE');
+  await call(`/api/plans/${b.id}/restore`, {});
+  assert.equal((await call(`/api/plans/${b.id}`)).body.tasks.length, 0);
+  assert.equal((await call(`/api/plans/${a.id}/restore`, {})).status, 200);
+  assert.equal((await call(`/api/plans/${a.id}`)).body.tasks.length, 1);
+  assert.equal((await call(`/api/plans/${a.id}/restore`, {})).status, 404); // 이미 복구됨
+  assert.equal((await call('/api/plans?status=zzz')).status, 400);
+});

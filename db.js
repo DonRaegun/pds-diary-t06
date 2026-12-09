@@ -73,6 +73,8 @@ export async function openDb(url = process.env.TURSO_DATABASE_URL || 'file:./dat
   await add('plans', 'improvement', "TEXT NOT NULL DEFAULT ''");              // 이 계획 회고에서 정한 개선점 한 줄
   await add('plans', 'carried_improvement', "TEXT NOT NULL DEFAULT ''");      // 지난 계획 회고에서 가져온 개선점
   await add('plans', 'carried_from_plan_id', 'INTEGER REFERENCES plans(id)');
+  await add('plans', 'closed_at', 'TEXT');   // 끝낸(보관한) 계획. 다시 열면 NULL
+  await add('plans', 'deleted_at', 'TEXT');  // 삭제 표시. 할 일도 같은 시각으로 함께 표시한다
   await add('tasks', 'priority', 'INTEGER NOT NULL DEFAULT 2 CHECK (priority IN (1,2,3))');
   await add('tasks', 'updated_at', 'TEXT');
   await add('tasks', 'deleted_at', 'TEXT');                                    // 지우면 값을 넣는다(집계에서만 빠짐)
