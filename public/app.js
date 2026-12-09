@@ -36,6 +36,9 @@ const dayOfYear = (d) => Math.round((Date.parse(d) - Date.parse(d.slice(0, 4) + 
 const fmtTime = (iso) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
 const formData = (form) => Object.fromEntries(new FormData(form));
 
+const PRIORITY = { 1: '높음', 2: '보통', 3: '낮음' };
+const hhmm = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false });
+const prioSelect = (v = 2) => h('select', { name: 'priority', 'aria-label': '우선순위' }, Object.entries(PRIORITY).map(([k, t]) => h('option', { value: k, selected: String(v) === k }, '우선순위 ' + t)));
 const MOODS = { great: '최고', good: '좋음', soso: '보통', tired: '피곤', sad: '우울' };
 
 // 주소: #day/날짜[/항목] · #plans[/ID|new[/항목]]
@@ -365,28 +368,32 @@ async function dayView({ date, metric }) {
       activePlans.length > 0 && h('p', { class: 'muted small' }, '진행 중인 계획 ', activePlans.map((p) => h('a', { class: 'chip', href: '#plans/' + p.id }, p.title)))),
 
     section('Plan', `할 일 ${day.tasks.filter((t) => t.done).length}/${day.tasks.length}`,
-      day.tasks.length ? h('ul', { class: 'tasks' }, day.tasks.map(taskLine)) : h('p', { class: 'muted' }, '이날 할 일이 없습니다.'),
-      day.overdue.length > 0 && h('details', { class: 'overdue' }, h('summary', { class: 'label warn' }, `밀린 할 일 ${day.overdue.length}개`), h('ul', { class: 'tasks' }, day.overdue.map(taskLine))),
+      day.tasks.length ? h('ul', { class: 'tasks' }, day.tasks.map((t) => taskLine(t))) : h('p', { class: 'muted' }, '이날 할 일이 없습니다.'),
+      day.overdue.length > 0 && h('details', { class: 'overdue' }, h('summary', { class: 'label warn' }, `밀린 할 일 ${day.overdue.length}개`), h('ul', { class: 'tasks' }, day.overdue.map((t) => taskLine(t)))),
       h('form', { class: 'add', onsubmit: submitter(async (d, f) => { await api('/tasks', { ...d, due_date: date }); f.reset(); toast('할 일을 추가했습니다'); render(); }) },
         h('input', { name: 'title', required: true, maxlength: 200, placeholder: '+ 할 일 추가', 'aria-label': '할 일' }),
         h('button', { class: 'link-btn' }, '추가'),
         // 예상 시간·계획은 할 일을 적기 시작할 때만 펼친다
         h('div', { class: 'add-extra' },
           h('label', {}, '예상 ', h('input', { type: 'number', name: 'estimate_min', required: true, min: 0, step: 1, value: 30, class: 'min', 'aria-label': '예상 시간(분)' }), '분'),
+          prioSelect(),
+          h('input', { name: 'tags', maxlength: 120, placeholder: '태그 (쉼표로 구분)', 'aria-label': '태그', class: 'tags-in' }),
           activePlans.length > 0 && h('select', { name: 'plan_id', 'aria-label': '계획' }, h('option', { value: '' }, '계획 없음'), activePlans.map((p) => h('option', { value: p.id }, p.title)))))),
 
     section('Do', `한 일 ${day.logs.reduce((s, l) => s + l.minutes, 0)}분`,
       day.logs.length ? h('ul', { class: 'logs' }, day.logs.map((l) => h('li', {},
-        h('div', { class: 'row-between' }, h('b', {}, l.task_title), h('span', { class: 'muted small' }, `${l.minutes}분`)),
+        h('div', { class: 'row-between' }, h('b', {}, l.task_title), h('span', { class: 'muted small' }, (l.started_at ? `${hhmm(l.started_at)}–${hhmm(l.ended_at)} · ` : '') + `${l.minutes}분`)),
         l.note && h('p', {}, l.note), l.blocked_reason && h('p', { class: 'blocked' }, '막힌 점: ' + l.blocked_reason)))) : h('p', { class: 'muted' }, '기록한 일이 없습니다.'),
       allTasks.length ? h('details', { class: 'more' }, h('summary', {}, '한 일 기록하기'),
         h('form', { class: 'stack', onsubmit: submitter(async (d, f) => {
           const { task_id, ...rest } = d;
           await api(`/tasks/${task_id}/logs`, { ...rest, work_date: date }); f.reset(); toast('기록했습니다'); render();
         }) },
+        field('할 일', h('select', { name: 'task_id', required: true }, allTasks.map((t) => h('option', { value: t.id }, t.title)))),
         h('div', { class: 'grid2' },
-          field('할 일', h('select', { name: 'task_id', required: true }, allTasks.map((t) => h('option', { value: t.id }, t.title)))),
-          field('걸린 시간(분)', h('input', { type: 'number', name: 'minutes', required: true, min: 1, step: 1 }))),
+          field('시작 시각', h('input', { type: 'datetime-local', name: 'started_at', value: '' })),
+          field('종료 시각', h('input', { type: 'datetime-local', name: 'ended_at', value: '' }))),
+        field('걸린 시간(분) — 시작·종료를 적으면 비워도 됩니다', h('input', { type: 'number', name: 'minutes', min: 1, step: 1 })),
         field('한 일', h('input', { name: 'note', maxlength: 1000 })),
         field('막힌 점 (선택)', h('input', { name: 'blocked_reason', maxlength: 500 })),
         h('button', { class: 'link-btn' }, '+ 기록 남기기'))) : h('p', { class: 'muted small' }, '할 일을 먼저 추가하면 기록할 수 있습니다.')),
@@ -401,19 +408,32 @@ async function dayView({ date, metric }) {
   return { left, right, folio: [`— ${n * 2 - 1} —`, `— ${n * 2} —`] };
 }
 
-function taskLine(t) {
+// 할 일 한 줄: 체크(완료 ↔ 되돌리기) · 이름 · 표시 · 수정/삭제
+function taskLine(t, { link = false } = {}) {
+  const refresh = render;
   const key = crypto.randomUUID(); // 같은 버튼을 여러 번 눌러도 같은 요청 키
+  const run = async (fn) => { try { await fn(); setTimeout(refresh, 300); } catch (e) { toast(e.message, false); } };
+  const edit = h('form', { class: 'task-edit', hidden: true, onsubmit: submitter(async (d) => { await api('/tasks/' + t.id, d, 'PUT'); toast('할 일을 수정했습니다'); refresh(); }) },
+    field('할 일', h('input', { name: 'title', required: true, maxlength: 200, value: t.title })),
+    h('div', { class: 'grid2' }, field('마감일', h('input', { type: 'date', name: 'due_date', required: true, value: t.due_date })),
+      field('예상(분)', h('input', { type: 'number', name: 'estimate_min', required: true, min: 0, step: 1, value: t.estimate_min }))),
+    h('div', { class: 'grid2' }, field('우선순위', prioSelect(t.priority)), field('태그 (쉼표로 구분)', h('input', { name: 'tags', maxlength: 120, value: t.tags.join(', ') }))),
+    h('div', { class: 'row-between' },
+      h('button', { type: 'button', class: 'link-btn danger-text', onclick: () => confirm('이 할 일을 삭제할까요?\n(집계에서 빠지고, 내보내기 파일에는 삭제 표시로 남습니다)') && run(async () => { toast((await api('/tasks/' + t.id, undefined, 'DELETE')).message); }) }, '삭제'),
+      h('button', { class: 'link-btn' }, '저장')));
   return h('li', { class: t.done ? 'done' : '' },
-    t.done ? h('span', { class: 'check on', role: 'img', 'aria-label': '완료됨' })
-      : h('button', { class: 'check', 'aria-label': `완료: ${t.title}`, title: '완료', onclick: async () => {
-        try { const r = await api(`/tasks/${t.id}/complete`, { request_key: key, done_date: today() }); toast(r.message); setTimeout(render, 300); } catch (e) { toast(e.message, false); }
-      } }),
-    h('span', { class: 'what' }, t.title), badges(t),
-    h('span', { class: 'muted small mins' }, `${t.actual_min}/${t.estimate_min}분`));
+    t.done ? h('button', { class: 'check on', 'aria-label': `완료 취소: ${t.title}`, title: '누르면 진행 중으로 되돌립니다', onclick: () => run(async () => { toast((await api(`/tasks/${t.id}/complete`, undefined, 'DELETE')).message); }) })
+      : h('button', { class: 'check', 'aria-label': `완료: ${t.title}`, title: '완료', onclick: () => run(async () => { toast((await api(`/tasks/${t.id}/complete`, { request_key: key, done_date: today() })).message); }) }),
+    h(link ? 'a' : 'span', { class: 'what', href: link ? '#day/' + t.due_date : null }, t.title), badges(t, !link),
+    h('span', { class: 'muted small mins' }, `${t.actual_min}/${t.estimate_min}분`),
+    h('button', { type: 'button', class: 'link-btn small', 'aria-label': `수정: ${t.title}`, onclick: () => { edit.hidden = !edit.hidden; } }, '수정'),
+    edit);
 }
 
-function badges(t) {
-  return [t.plan_title && h('span', { class: 'chip' }, t.plan_title),
+function badges(t, withPlan = true) {
+  return [withPlan && t.plan_title && h('span', { class: 'chip' }, t.plan_title),
+    h('span', { class: 'chip prio' + t.priority, title: '우선순위' }, PRIORITY[t.priority]),
+    t.tags?.map((g) => h('span', { class: 'chip tag' }, '#' + g)),
     t.delayed && h('span', { class: 'chip warn' }, `지연 · ${md(t.due_date)}`), t.blocked && h('span', { class: 'chip danger' }, '막힘')];
 }
 
@@ -427,6 +447,7 @@ function stats(r, base, metric) {
   return h('div', { class: 'summary' },
     h('p', {}, '할 일 ', n('planned'), '개 중 ', n('done'), '개 완료', h('span', { class: 'dim' }, ' · 지연 '), n('delayed'), h('span', { class: 'dim' }, ' · 막힘 '), n('blocked')),
     h('p', {}, '예상 ', n('estimate'), '분', h('span', { class: 'dim' }, ' / '), '실제 ', n('actual'), '분'),
+    h('p', { class: 'diff' }, '차이 ', h('b', {}, (r.diff > 0 ? '+' : '') + r.diff + '분'), h('span', { class: 'dim' }, ' (실제 − 예상)')),
     h('p', { class: 'hint' }, '숫자를 누르면 근거가 나옵니다'));
 }
 
@@ -486,34 +507,82 @@ function planFields(p = {}) {
   return [
     field('계획 이름', h('input', { name: 'title', required: true, maxlength: 200, value: p.title ?? '', placeholder: '예: 12월 기말고사 준비' })),
     field('목표', h('textarea', { name: 'goal', rows: 2, maxlength: 1000 }, p.goal ?? '')),
+    field('성공 기준 (어떻게 되면 성공인가요?)', h('textarea', { name: 'success_criteria', rows: 2, required: true, maxlength: 1000, placeholder: '예: 모의고사 80점 이상' }, p.success_criteria ?? '')),
+    h('div', { class: 'grid2' },
+      field('우선순위', prioSelect(p.priority ?? 2)),
+      field('예상 시간(분)', h('input', { type: 'number', name: 'estimate_min', required: true, min: 0, max: 100000, step: 1, value: p.estimate_min ?? 0 }))),
     h('div', { class: 'grid2' },
       field('시작일', h('input', { type: 'date', name: 'start_date', required: true, value: p.start_date ?? today() })),
       field('종료일', h('input', { type: 'date', name: 'end_date', required: true, value: p.end_date ?? addDays(today(), 7) }))),
   ];
 }
 
+// 할 일 검색·거르기·정렬 (서버가 처리). 고른 값은 계획을 옮기기 전까지 기억한다
+const TF0 = { q: '', status: '', tag: '', priority: '', sort: 'due', dir: 'asc' };
+let tf = { ...TF0 }, tfPlan = null;
+const SORT_LABEL = { due: ['마감일', '빠른 순', '늦은 순'], priority: ['우선순위', '높은 것 먼저', '낮은 것 먼저'], estimate: ['예상 시간', '짧은 순', '긴 순'], title: ['이름', '가나다 순', '가나다 거꾸로'], created: ['등록', '오래된 순', '최근 순'] };
+
+async function taskBrowser(plan) {
+  if (tfPlan !== plan.id) { tf = { ...TF0 }; tfPlan = plan.id; }
+  const list = h('ul', { class: 'tasks' }), note = h('p', { class: 'muted small sort-note' }), count = h('span', { class: 'muted small' });
+  async function load() {
+    const rows = await api('/tasks?' + new URLSearchParams({ plan_id: plan.id, ...Object.fromEntries(Object.entries(tf).filter(([, v]) => v)) }));
+    const [name, up, down] = SORT_LABEL[tf.sort];
+    note.textContent = `정렬 기준: ${name} ${tf.dir === 'asc' ? up : down} → 같으면 ${tf.sort === 'due' ? '' : '마감일 → '}${tf.sort === 'priority' ? '' : '우선순위 → '}번호 순`;
+    count.textContent = `${rows.length}개 보임`;
+    list.replaceChildren(...(rows.length ? rows.map((t) => taskLine(t, { link: true })) : [h('li', { class: 'muted' }, '조건에 맞는 할 일이 없습니다.')]));
+  }
+  let timer;
+  const set = (k, delay = 0) => (e) => { tf[k] = e.target.value; clearTimeout(timer); timer = setTimeout(() => load().catch((err) => toast(err.message, false)), delay); };
+  const sel = (k, label, opts) => h('select', { 'aria-label': label, onchange: set(k) }, opts.map(([v, t]) => h('option', { value: v, selected: tf[k] === v }, t)));
+  const tags = [...new Set(plan.tasks.flatMap((t) => t.tags))].sort();
+  const tools = h('form', { class: 'task-tools', onsubmit: (e) => e.preventDefault(), role: 'search' },
+    h('input', { type: 'search', placeholder: '검색 (이름·태그)', 'aria-label': '할 일 검색', value: tf.q, oninput: set('q', 250) }),
+    sel('status', '상태', [['', '모든 상태'], ['open', '진행 중'], ['done', '완료'], ['delayed', '지연'], ['blocked', '막힘']]),
+    sel('tag', '태그', [['', '모든 태그'], ...tags.map((g) => [g, '#' + g])]),
+    sel('priority', '우선순위', [['', '모든 우선순위'], ...Object.entries(PRIORITY).map(([k, t]) => [k, t])]),
+    sel('sort', '정렬', Object.entries(SORT_LABEL).map(([k, [name]]) => [k, '정렬: ' + name])),
+    sel('dir', '정렬 방향', [['asc', '오름차순 ↑'], ['desc', '내림차순 ↓']]),
+    count);
+  // 이 계획에 할 일 더하기 (날짜는 계획 기간 안)
+  const dayIn = today() < plan.start_date ? plan.start_date : today() > plan.end_date ? plan.end_date : today();
+  const add = h('form', { class: 'plan-add', onsubmit: submitter(async (d, f) => { await api('/tasks', { ...d, plan_id: plan.id }); toast('할 일을 추가했습니다'); render(); }) },
+    h('input', { name: 'title', required: true, maxlength: 200, placeholder: '+ 이 계획에 할 일 추가', 'aria-label': '할 일 이름' }),
+    h('div', { class: 'add-row' },
+      h('input', { type: 'date', name: 'due_date', required: true, min: plan.start_date, max: plan.end_date, value: dayIn, 'aria-label': '마감일' }),
+      h('label', {}, '예상 ', h('input', { type: 'number', name: 'estimate_min', required: true, min: 0, step: 1, value: 30, class: 'min', 'aria-label': '예상 시간(분)' }), '분'),
+      prioSelect(), h('input', { name: 'tags', maxlength: 120, placeholder: '태그 (쉼표로 구분)', 'aria-label': '태그', class: 'tags-in' }),
+      h('button', { class: 'link-btn' }, '추가')));
+  await load();
+  return section('Plan', `묶인 할 일 ${plan.tasks.length}개`, add, tools, note, list);
+}
+
 async function plansView({ planId, metric }) {
   const plans = await api('/plans');
-  const create = h('form', { class: 'stack', onsubmit: submitter(async (d) => { const p = await api('/plans', d); toast('계획을 만들었습니다'); location.hash = '#plans/' + p.id; }) },
+  const fromId = planId === 'new' ? /^from-(\d+)$/.exec(metric)?.[1] : null;
+  const from = fromId ? await api('/plans/' + fromId) : null;
+  const create = h('form', { class: 'stack', onsubmit: submitter(async (d) => { const p = await api('/plans', { ...d, ...(from && { from_plan_id: from.id }) }); toast('계획을 만들었습니다'); location.hash = '#plans/' + p.id; }) },
     planFields(), h('footer', { class: 'page-foot' }, h('span'), h('button', { class: 'btn primary' }, '만들기')));
   const left = [
     h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, 'Plans'), h('h1', {}, '계획')),
     h('p', { class: 'muted small' }, '며칠~몇 주짜리 계획입니다. 일기에서 할 일을 추가할 때 계획을 고르면 여기에 모입니다.'),
     plans.length ? h('ul', { class: 'plan-list' }, plans.map((p) => h('li', {}, h('a', { href: '#plans/' + p.id, class: String(p.id) === planId ? 'on' : '' },
       h('b', {}, p.title), h('span', { class: 'muted small' }, `${ymd(p.start_date)} – ${ymd(p.end_date)}`))))) : h('p', { class: 'muted' }, '아직 계획이 없습니다.'),
-    section('New', '새 계획', create),
+    section('New', '새 계획', from && h('p', { class: 'carry-note' }, `「${from.title}」 회고의 개선점이 이 계획에 함께 기록됩니다: ${from.improvement}`), create),
   ];
-  if (!planId || planId === 'new') return { left, right: [h('p', { class: 'muted empty-page' }, '왼쪽에서 계획을 고르거나 새로 만들어 보세요.')] };
+  if (!planId || planId === 'new') return { left, right: [h('p', { class: 'muted empty-page' }, from ? `「${from.title}」에서 정한 개선점을 반영한 다음 계획을 만듭니다.` : '왼쪽에서 계획을 고르거나 새로 만들어 보세요.')] };
 
   const plan = await api('/plans/' + planId);
-  const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}`; };
+  const show = (j) => { const o = JSON.parse(j); return `${o.title} · ${o.start_date}~${o.end_date}${o.goal ? ' · 목표: ' + o.goal : ''}${o.success_criteria ? ' · 성공 기준: ' + o.success_criteria : ''}${o.priority ? ' · 우선순위 ' + PRIORITY[o.priority] : ''}${o.estimate_min != null ? ' · 예상 ' + o.estimate_min + '분' : ''}`; };
   const right = [
-    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title), plan.goal && h('p', { class: 'muted' }, plan.goal)),
-    section('See', '이 계획 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null),
-    section('Plan', `묶인 할 일 ${plan.tasks.length}개`,
-      plan.tasks.length ? h('ul', { class: 'tasks' }, plan.tasks.map((t) => h('li', { class: t.done ? 'done' : '' },
-        h('span', { class: 'check' + (t.done ? ' on' : ''), role: 'img', 'aria-label': t.done ? '완료됨' : '진행 중' }),
-        h('a', { class: 'what', href: '#day/' + t.due_date }, t.title), badges(t), h('span', { class: 'muted small mins' }, md(t.due_date))))) : h('p', { class: 'muted' }, '아직 묶인 할 일이 없습니다.')),
+    h('header', { class: 'page-head' }, h('p', { class: 'kicker' }, `${plan.start_date} – ${plan.end_date}`), h('h2', {}, plan.title), plan.goal && h('p', { class: 'muted' }, plan.goal),
+      h('p', { class: 'plan-facts small' }, h('span', { class: 'chip prio' + plan.priority }, '우선순위 ' + PRIORITY[plan.priority]), h('span', { class: 'chip' }, `예상 ${plan.estimate_min}분`), plan.success_criteria && h('span', {}, ' 성공 기준: ', h('b', {}, plan.success_criteria))),
+      plan.carried_improvement && h('p', { class: 'carry-note' }, `지난 회고(「${plan.carried_from_title}」)에서 가져온 개선점: ${plan.carried_improvement}`)),
+    section('See', '이 계획 돌아보기', stats(plan.review, `#plans/${plan.id}`, metric), metric in LABELS ? await evidence(`/plans/${plan.id}/review/${metric}`, metric) : null,
+      h('form', { class: 'improve', onsubmit: submitter(async (d) => { await api(`/plans/${plan.id}/improvement`, d, 'PUT'); toast('개선점을 저장했습니다'); render(); }) },
+        field('다음 계획에 반영할 개선점 한 줄', h('input', { name: 'improvement', required: true, maxlength: 300, value: plan.improvement, placeholder: '예: 마감 전날에는 30분 여유를 둔다' })),
+        h('div', { class: 'row-between' }, plan.improvement ? h('a', { class: 'btn small', href: `#plans/new/from-${plan.id}` }, '이 개선점으로 다음 계획 만들기') : h('span', { class: 'muted small' }, '저장하면 다음 계획으로 이어 만들 수 있습니다'), h('button', { class: 'link-btn' }, '저장')))),
+    await taskBrowser(plan),
     section('History', `수정 이력 ${plan.revisions.length}건`, h('ol', { class: 'history' }, plan.revisions.map((r) => h('li', {},
       h('div', { class: 'row-between' }, h('b', {}, r.reason), h('span', { class: 'muted small' }, fmtTime(r.changed_at))),
       r.before_json && h('p', { class: 'before' }, show(r.before_json)),

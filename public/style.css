@@ -436,3 +436,29 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 /* 띄어쓰기 없는 긴 계획 이름도 줄바꿈, 기간은 한 줄 */
 .plan-list b, .page h2 { overflow-wrap: anywhere; min-width: 0; }
 .plan-list a > span { white-space: nowrap; flex-shrink: 0; }
+
+/* ── 과제 6: 할 일 수정·태그·우선순위·검색/거르기/정렬·실행 시각·개선점 ── */
+.tasks .what { flex: 1 1 120px; }
+.tasks a.what { text-decoration: none; } .tasks a.what:hover { color: var(--accent); }
+.chip.tag { background: transparent; border: 1px solid var(--line); }
+.chip.prio1 { background: var(--danger-soft); color: var(--danger); } .chip.prio3 { opacity: .7; }
+.link-btn.small { font-size: 12px; } .link-btn.danger-text { color: var(--danger); }
+.task-edit { flex: 1 1 100%; margin: 4px 0 6px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; background: rgba(0,0,0,.02); }
+.task-edit[hidden] { display: none; }
+.add .add-extra .tags-in { flex: 1 1 140px; min-width: 0; }
+.add .add-extra select { flex: 0 1 130px; }
+.task-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 2px; }
+.task-tools input[type=search] { flex: 1 1 150px; min-width: 0; }
+.task-tools select { flex: 0 1 auto; min-width: 0; font-size: 13px; }
+.sort-note { margin: 2px 0 6px; }
+.plan-add { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 4px; }
+.plan-add .add-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.plan-add .add-row .tags-in { flex: 1 1 120px; min-width: 0; } .plan-add .add-row .min { width: 64px; }
+.plan-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 0; }
+.carry-note { margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 13px; overflow-wrap: anywhere; }
+.improve { margin-top: 12px; }
+.summary .diff { margin: 2px 0 0; font-size: 14px; }
+.task-tools select, .plan-add select, .plan-add input[type=date] { width: auto; flex: 1 1 calc(50% - 6px); }
+.task-tools input[type=search] { flex: 1 1 100%; }
+.task-tools { margin-bottom: 4px; } .plan-add .add-row .min { width: 64px; flex: none; }
+.task-edit .field { margin-bottom: 6px; }

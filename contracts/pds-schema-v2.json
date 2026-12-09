@@ -9,7 +9,7 @@
     "minutes": "시간 값은 모두 정수 분(minute). estimate_min >= 0, minutes >= 1, 최대 10000.",
     "plan_period": "end_date >= start_date. 할 일을 계획에 묶으면(plan_id 있음) due_date는 그 계획의 start_date~end_date 안이어야 한다.",
     "today": "'오늘'은 서버가 Asia/Seoul 기준으로 계산한다. 지연 판단과 돌아보기 as_of에 쓴다.",
-    "delayed": "완료된 할 일: done_date > due_date 이면 지연. 완료 안 된 할 일: due_date < 오늘 이면 지연.",
+    "delayed": "지연 = 완료되지 않았고 due_date < 오늘(서울). 이미 완료한 할 일은 늦게 끝냈더라도 지연으로 세지 않는다.",
     "blocked": "work_logs 중 blocked_reason이 빈 문자열이 아닌 기록이 하나라도 있으면 막힘."
   },
   "tables": {
@@ -20,14 +20,20 @@
       "start_date": "TEXT NOT NULL (calendar_date)",
       "end_date": "TEXT NOT NULL (calendar_date)",
       "created_at": "TEXT NOT NULL (timestamp)",
-      "updated_at": "TEXT NOT NULL (timestamp)"
+      "updated_at": "TEXT NOT NULL (timestamp)",
+      "success_criteria": "TEXT NOT NULL DEFAULT '' (API는 1~1000자 필수. 어떻게 되면 성공인지)",
+      "priority": "INTEGER NOT NULL DEFAULT 2 CHECK (1,2,3) — 1 높음 · 2 보통 · 3 낮음",
+      "estimate_min": "INTEGER NOT NULL DEFAULT 0 CHECK (>= 0) — 계획 전체 예상 시간(분, 최대 100000)",
+      "improvement": "TEXT NOT NULL DEFAULT '' (0~300자) — 이 계획 회고에서 정한 개선점 한 줄(계획 수정이 아니라 회고 기록이라 이력에 넣지 않음)",
+      "carried_improvement": "TEXT NOT NULL DEFAULT '' — 지난 계획 회고에서 가져와 이 계획에 반영한 개선점",
+      "carried_from_plan_id": "INTEGER NULL → plans.id — 개선점을 가져온 지난 계획"
     },
     "plan_revisions": {
       "_note": "계획을 만들거나 고칠 때마다 한 줄. 처음 계획(before_json = NULL)과 고친 내용이 모두 남는다. 지우지 않는다.",
       "id": "INTEGER PRIMARY KEY",
       "plan_id": "INTEGER NOT NULL → plans.id",
-      "before_json": "TEXT NULL — 고치기 전 {title, goal, start_date, end_date}",
-      "after_json": "TEXT NOT NULL — 고친 뒤 {title, goal, start_date, end_date}",
+      "before_json": "TEXT NULL — 고치기 전 {title, goal, success_criteria, priority, estimate_min, start_date, end_date}",
+      "after_json": "TEXT NOT NULL — 고친 뒤 같은 항목",
       "reason": "TEXT NOT NULL — 고친 이유 ('처음 계획' 포함)",
       "changed_at": "TEXT NOT NULL (timestamp)"
     },
@@ -38,17 +44,22 @@
       "title": "TEXT NOT NULL (1~200자)",
       "due_date": "TEXT NOT NULL (calendar_date, 할 날짜. 계획에 묶이면 그 기간 안)",
       "estimate_min": "INTEGER NOT NULL CHECK (>= 0)",
-      "created_at": "TEXT NOT NULL (timestamp)"
+      "created_at": "TEXT NOT NULL (timestamp)",
+      "priority": "INTEGER NOT NULL DEFAULT 2 CHECK (1,2,3) — 1 높음 · 2 보통 · 3 낮음",
+      "updated_at": "TEXT NULL (timestamp)",
+      "deleted_at": "TEXT NULL (timestamp) — 값이 있으면 삭제된 할 일. 목록·집계·달력에서 빠지고 내보내기 파일에만 남는다"
     },
     "work_logs": {
-      "_note": "실제로 한 일(Do). 한 할 일에 여러 번 남길 수 있다.",
+      "_note": "실제로 한 일(Do). 계획(tasks)의 값은 건드리지 않고 따로 쌓는다. 한 할 일에 여러 번 남길 수 있다.",
       "id": "INTEGER PRIMARY KEY",
       "task_id": "INTEGER NOT NULL → tasks.id",
       "work_date": "TEXT NOT NULL (calendar_date)",
-      "minutes": "INTEGER NOT NULL CHECK (> 0)",
+      "minutes": "INTEGER NOT NULL CHECK (> 0) — 실제 소요 시간. 시작·종료만 적으면 그 차이(분)로 계산해 저장",
       "note": "TEXT NOT NULL DEFAULT ''",
       "blocked_reason": "TEXT NOT NULL DEFAULT '' — 비어 있지 않으면 막힘",
-      "created_at": "TEXT NOT NULL (timestamp)"
+      "created_at": "TEXT NOT NULL (timestamp)",
+      "started_at": "TEXT NULL (timestamp, 서울 시각 입력을 UTC로 저장)",
+      "ended_at": "TEXT NULL (timestamp) — 시작과 함께 적어야 하며 시작보다 늦다"
     },
     "completions": {
       "_note": "중복 완료 방지: task_id UNIQUE + request_key UNIQUE. 같은 할 일을 두 번 완료해도 한 줄만 남고 두 번째 응답은 200 '이미 완료로 기록되어 있습니다'.",
@@ -69,16 +80,30 @@
       "to_change": "TEXT NOT NULL DEFAULT '' (다음에 바꿀 점)",
       "created_at": "TEXT NOT NULL (timestamp)",
       "updated_at": "TEXT NOT NULL (timestamp)"
+    },
+    "task_tags": {
+      "_note": "할 일 태그(여러 개). 한 할 일에 최대 5개, 태그 하나당 1~20자, 쉼표 없음. WITHOUT ROWID.",
+      "task_id": "INTEGER NOT NULL → tasks.id",
+      "tag": "TEXT NOT NULL — PRIMARY KEY (task_id, tag)"
     }
   },
   "review": {
-    "_note": "돌아보기 숫자는 저장하지 않고 매번 tasks/work_logs/completions에서 계산한다. 하루(GET /api/days/:date/review/:metric)와 계획(GET /api/plans/:id/review/:metric) 두 범위가 있고, 각각 그 숫자의 근거 목록을 준다(건수 또는 분 합계가 숫자와 같다).",
+    "_note": "돌아보기 숫자는 저장하지 않고 매번 tasks/work_logs/completions에서 계산한다. 하루(GET /api/days/:date/review/:metric)와 계획(GET /api/plans/:id/review/:metric) 두 범위가 있고, 각각 그 숫자의 근거 목록을 준다(건수 또는 분 합계가 숫자와 같다). 삭제된 할 일(deleted_at)은 모든 숫자에서 뺀다.",
     "planned": "할 일 수",
     "done": "completions가 있는 할 일 수",
     "delayed": "date_rules.delayed에 해당하는 할 일 수",
     "blocked": "date_rules.blocked에 해당하는 할 일 수",
     "estimate": "estimate_min 합계(분)",
-    "actual": "그 할 일들의 work_logs.minutes 합계(분, 기록한 날짜와 무관)"
+    "actual": "그 할 일들의 work_logs.minutes 합계(분, 기록한 날짜와 무관)",
+    "diff": "차이 = actual − estimate (분). 대상이 없으면 0"
   },
-  "export": "GET /api/export — 위 여섯 테이블 전체 + 계획별 review를 JSON 파일 한 개로 내려준다."
+  "export": "GET /api/export — plans, plan_revisions, tasks(삭제 표시 포함), task_tags, work_logs, completions, diary_entries 전체 + 계획별 review를 JSON 파일 한 개로 내려준다.",
+  "tasks_api": {
+    "list": "GET /api/tasks?plan_id&q&status(open|done|delayed|blocked)&tag&priority&sort(due|priority|estimate|title|created)&dir(asc|desc) — 검색·거르기·정렬은 서버(SQL)가 한다. 같은 값이면 due_date → priority → id 순(tie-breaker).",
+    "create": "POST /api/tasks",
+    "update": "PUT /api/tasks/:id",
+    "delete": "DELETE /api/tasks/:id (deleted_at 표시)",
+    "complete": "POST /api/tasks/:id/complete (request_key로 한 번만)",
+    "uncomplete": "DELETE /api/tasks/:id/complete (진행 중으로 되돌림)"
+  }
 }

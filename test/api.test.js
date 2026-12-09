@@ -26,7 +26,7 @@ const call = async (path, body, method = body ? 'POST' : 'GET') => {
   return { status: res.status, body: await res.json(), headers: res.headers };
 };
 
-const plan = { title: '기말 준비', goal: '수학 정리', start_date: '2026-11-01', end_date: '2026-12-31' };
+const plan = { title: '기말 준비', goal: '수학 정리', success_criteria: '모의고사 80점', priority: 1, estimate_min: 600, start_date: '2026-11-01', end_date: '2026-12-31' };
 
 test('계획 수정 시 처음 계획과 고친 내용이 이력에 남는다', async () => {
   const { body: p } = await call('/api/plans', plan);
@@ -66,7 +66,7 @@ test('돌아보기 숫자와 근거 목록이 일치한다', async () => {
   await mk('C', '2026-12-31', 15);
   await call(`/api/tasks/${t1.id}/logs`, { work_date: '2026-11-05', minutes: 45, note: '했음' });
   await call(`/api/tasks/${t2.id}/logs`, { work_date: '2026-11-06', minutes: 10, blocked_reason: '자료 없음' });
-  await call(`/api/tasks/${t1.id}/complete`, { request_key: 'r1', done_date: '2026-11-07' }); // 마감 뒤 완료 → 지연
+  await call(`/api/tasks/${t1.id}/complete`, { request_key: 'r1', done_date: '2026-11-07' }); // 마감 뒤 완료해도 지연으로 세지 않는다
   const { body } = await call(`/api/plans/${p.id}`);
   assert.equal(body.review.planned, 3);
   assert.equal(body.review.estimate, 65);
@@ -78,8 +78,9 @@ test('돌아보기 숫자와 근거 목록이 일치한다', async () => {
   assert.equal(sum((await call(`/api/plans/${p.id}/review/estimate`)).body, 'estimate_min'), 65);
   assert.equal(sum((await call(`/api/plans/${p.id}/review/actual`)).body, 'actual_min'), 55);
   assert.equal(body.review.blocked, 1);
-  // B: 미완료이고 마감(2026-11-06)이 오늘보다 앞이면 지연
-  assert.equal(body.review.delayed, 1 + (seoulToday() > '2026-11-06' ? 1 : 0));
+  // 지연 = 미완료이면서 마감이 오늘(서울)보다 앞. B는 미완료·마감 지남 → 지연, A는 완료라 지연 아님
+  assert.equal(body.review.delayed, seoulToday() > '2026-11-06' ? 1 : 0);
+  assert.equal(body.review.diff, 55 - 65); // 차이 = 실제 − 예상
 });
 
 test('내보내기는 모든 자료를 파일 한 개로 준다', async () => {
@@ -156,4 +157,94 @@ test('다른 할 일에 쓴 요청 키로 완료하면 완료된 척하지 않�
   const { body: b } = await call('/api/tasks', { title: 'B', due_date: day, estimate_min: 5 });
   assert.equal((await call(`/api/tasks/${a.id}/complete`, { request_key: 'same-key' })).status, 201);
   assert.equal((await call(`/api/tasks/${b.id}/complete`, { request_key: 'same-key' })).status, 409);
+});
+
+const mkTask = (extra = {}) => call('/api/tasks', { title: '할 일', due_date: '2026-11-10', estimate_min: 10, ...extra }).then((r) => r.body);
+
+test('계획에 우선순위·성공 기준·예상 시간이 저장되고 수정 이력에도 남는다', async () => {
+  const { status, body: p } = await call('/api/plans', plan);
+  assert.equal(status, 201);
+  assert.deepEqual([p.priority, p.success_criteria, p.estimate_min], [1, '모의고사 80점', 600]);
+  assert.equal((await call('/api/plans', { ...plan, success_criteria: '' })).status, 400);
+  assert.equal((await call('/api/plans', { ...plan, priority: 4 })).status, 400);
+  await call(`/api/plans/${p.id}`, { ...plan, priority: 3, success_criteria: '70점', estimate_min: 300, reason: '현실적으로' }, 'PUT');
+  const { body } = await call(`/api/plans/${p.id}`);
+  assert.deepEqual(JSON.parse(body.revisions[1].before_json).priority, 1);
+  assert.equal(JSON.parse(body.revisions[1].after_json).success_criteria, '70점');
+});
+
+test('할 일: 우선순위·태그 저장, 수정, 완료 취소, 삭제', async () => {
+  const t = await mkTask({ priority: 1, tags: '수학, 시험,수학' });
+  assert.deepEqual([t.priority, t.tags], [1, ['수학', '시험']]);
+  assert.equal((await call('/api/tasks', { title: 'x', due_date: '2026-11-10', estimate_min: 1, tags: 'a,b,c,d,e,f' })).status, 400);
+  assert.equal((await call('/api/tasks', { title: 'x', due_date: '2026-11-10', estimate_min: 1, priority: 9 })).status, 400);
+  const e = await call(`/api/tasks/${t.id}`, { title: '고침', due_date: '2026-11-12', estimate_min: 25, priority: 3, tags: '영어' }, 'PUT');
+  assert.deepEqual([e.body.title, e.body.due_date, e.body.estimate_min, e.body.priority, e.body.tags], ['고침', '2026-11-12', 25, 3, ['영어']]);
+  await call(`/api/tasks/${t.id}/complete`, { request_key: 'u1' });
+  assert.equal((await call(`/api/days/2026-11-12`)).body.review.done, 1);
+  assert.equal((await call(`/api/tasks/${t.id}/complete`, undefined, 'DELETE')).body.message, '진행 중으로 되돌렸습니다');
+  assert.equal((await call(`/api/days/2026-11-12`)).body.review.done, 0);
+  assert.equal((await call(`/api/tasks/${t.id}/complete`, { request_key: 'u2' })).status, 201); // 다시 완료할 수 있다
+  assert.equal((await call(`/api/tasks/${t.id}`, undefined, 'DELETE')).status, 200);
+  assert.equal((await call(`/api/days/2026-11-12`)).body.tasks.length, 0); // 목록·집계에서 빠진다
+  assert.equal((await call(`/api/tasks/${t.id}/logs`, { work_date: '2026-11-12', minutes: 5 })).status, 404);
+  const ex = (await call('/api/export')).body;
+  assert.ok(ex.tasks.find((x) => x.id === t.id)?.deleted_at); // 내보내기에는 기록이 남는다
+  assert.ok(ex.task_tags.some((x) => x.tag === '영어'));
+});
+
+test('할 일 검색·거르기·정렬은 서버에서 하고 같은 값은 보조 기준으로 정해진다', async () => {
+  const { body: p } = await call('/api/plans', { ...plan, start_date: '2026-09-01', end_date: '2026-09-30' });
+  const mk = (title, due, est, pr, tags) => mkTask({ plan_id: p.id, title, due_date: due, estimate_min: est, priority: pr, tags });
+  const a = await mk('수학 문제', '2026-09-03', 30, 2, '수학'), b = await mk('영어 단어', '2026-09-03', 20, 1, '영어');
+  const c = await mk('수학 오답', '2026-09-01', 50, 3, '수학,복습'), d = await mk('운동', '2026-09-20', 40, 2, '');
+  await call(`/api/tasks/${b.id}/complete`, { request_key: 'f1' });
+  const list = async (qs) => (await call(`/api/tasks?plan_id=${p.id}&${qs}`)).body.map((t) => t.id);
+  assert.deepEqual(await list(''), [c.id, b.id, a.id, d.id]); // 마감일 → (같으면) 우선순위 → 번호
+  assert.deepEqual(await list('sort=priority'), [b.id, a.id, d.id, c.id]);
+  assert.deepEqual(await list('sort=estimate&dir=desc'), [c.id, d.id, a.id, b.id]);
+  assert.deepEqual(await list('q=수학'), [c.id, a.id]);
+  assert.deepEqual(await list('q=복습'), [c.id]); // 태그도 검색된다
+  assert.deepEqual(await list('tag=영어'), [b.id]);
+  assert.deepEqual(await list('status=done'), [b.id]);
+  assert.deepEqual(await list('status=open&priority=2'), [a.id, d.id]);
+  assert.equal((await list('q=%25')).length, 0); // % 는 글자 그대로 찾는다
+  assert.equal((await call(`/api/tasks?sort=zzz`)).status, 400);
+  assert.equal((await call(`/api/tasks?status=zzz`)).status, 400);
+});
+
+test('실행 기록: 시작·종료 시각 저장, 걸린 시간 계산, 계획 값은 그대로', async () => {
+  const t = await mkTask({ estimate_min: 60 });
+  const r = await call(`/api/tasks/${t.id}/logs`, { started_at: '2026-11-10T14:00', ended_at: '2026-11-10T15:30', note: 'n', blocked_reason: '막힘' });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.minutes, 90);
+  assert.equal(r.body.started_at, '2026-11-10T05:00:00.000Z'); // 서울 14:00 = UTC 05:00
+  assert.equal(r.body.work_date, '2026-11-10');
+  assert.equal((await call(`/api/tasks/${t.id}/logs`, { started_at: '2026-11-10T14:00' })).status, 400);
+  assert.equal((await call(`/api/tasks/${t.id}/logs`, { started_at: '2026-11-10T15:00', ended_at: '2026-11-10T14:00' })).status, 400);
+  assert.equal((await call(`/api/tasks/${t.id}/logs`, { started_at: '2026-11-10T14:00', ended_at: '2026-11-10T15:00', minutes: 40 })).body.minutes, 40);
+  const after = (await call(`/api/days/2026-11-10`)).body.tasks.find((x) => x.id === t.id);
+  assert.equal(after.estimate_min, 60); // 예상 시간은 그대로
+  assert.equal(after.actual_min, 130);
+});
+
+test('회고 개선점 한 줄이 다음 계획에 반영된다', async () => {
+  const { body: p } = await call('/api/plans', plan);
+  assert.equal((await call('/api/plans', { ...plan, from_plan_id: p.id })).status, 400); // 개선점을 정하기 전
+  assert.equal((await call(`/api/plans/${p.id}/improvement`, { improvement: '' }, 'PUT')).status, 400);
+  await call(`/api/plans/${p.id}/improvement`, { improvement: '마감 전날 30분 여유 두기' }, 'PUT');
+  const next = await call('/api/plans', { ...plan, title: '다음 계획', from_plan_id: p.id });
+  assert.equal(next.status, 201);
+  assert.equal(next.body.carried_improvement, '마감 전날 30분 여유 두기');
+  assert.equal(next.body.carried_from_title, '기말 준비');
+});
+
+test('스키마 계약(contracts/pds-schema-v2.json)의 표·항목이 실제 DB와 같다', async () => {
+  const { readFileSync } = await import('node:fs');
+  const c = JSON.parse(readFileSync(new URL('../contracts/pds-schema-v2.json', import.meta.url), 'utf8'));
+  for (const [table, cols] of Object.entries(c.tables)) {
+    const real = (await db.q(`PRAGMA table_info(${table})`).all()).map((r) => r.name).sort();
+    assert.ok(real.length, `${table} 표가 없습니다`);
+    assert.deepEqual(Object.keys(cols).filter((k) => !k.startsWith('_')).sort(), real, table);
+  }
 });

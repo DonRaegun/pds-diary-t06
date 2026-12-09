@@ -64,6 +64,28 @@ export async function openDb(url = process.env.TURSO_DATABASE_URL || 'file:./dat
     CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_date);
     CREATE INDEX IF NOT EXISTS logs_date ON work_logs(work_date);
   `);
+  // 이미 만들어진 DB(배포된 Turso 등)에는 새 항목을 덧붙인다. 새 DB는 위 CREATE 뒤에 같은 길로 채운다.
+  const has = async (t, c) => (await client.execute(`PRAGMA table_info(${t})`)).rows.some((r) => r[1] === c);
+  const add = async (t, c, def) => { if (!(await has(t, c))) await client.execute(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
+  await add('plans', 'priority', 'INTEGER NOT NULL DEFAULT 2 CHECK (priority IN (1,2,3))');
+  await add('plans', 'success_criteria', "TEXT NOT NULL DEFAULT ''");
+  await add('plans', 'estimate_min', 'INTEGER NOT NULL DEFAULT 0 CHECK (estimate_min >= 0)');
+  await add('plans', 'improvement', "TEXT NOT NULL DEFAULT ''");              // 이 계획 회고에서 정한 개선점 한 줄
+  await add('plans', 'carried_improvement', "TEXT NOT NULL DEFAULT ''");      // 지난 계획 회고에서 가져온 개선점
+  await add('plans', 'carried_from_plan_id', 'INTEGER REFERENCES plans(id)');
+  await add('tasks', 'priority', 'INTEGER NOT NULL DEFAULT 2 CHECK (priority IN (1,2,3))');
+  await add('tasks', 'updated_at', 'TEXT');
+  await add('tasks', 'deleted_at', 'TEXT');                                    // 지우면 값을 넣는다(집계에서만 빠짐)
+  await add('work_logs', 'started_at', 'TEXT');                                // UTC ISO
+  await add('work_logs', 'ended_at', 'TEXT');
+  await client.executeMultiple(`
+    CREATE TABLE IF NOT EXISTS task_tags (
+      task_id INTEGER NOT NULL REFERENCES tasks(id),
+      tag TEXT NOT NULL,
+      PRIMARY KEY (task_id, tag)
+    ) WITHOUT ROWID;   -- 넣어도 last_insert_rowid()가 바뀌지 않아 할 일 + 태그를 한 번에 저장할 수 있다
+    CREATE INDEX IF NOT EXISTS tags_tag ON task_tags(tag);
+  `);
   // 결과 행을 평범한 객체로 (JSON 내보내기·스프레드에 그대로 쓰도록)
   const rows = (r) => r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]])));
   const exec = (sql, args) => client.execute({ sql, args });
