@@ -460,7 +460,7 @@ function stats(r, base, metric, scope = '이날 마감인 할 일') {
       h('p', { class: 'hint' }, scope === '이날 마감인 할 일' ? '다른 날 마감인 할 일의 실행 기록은 위 「실행 기록」에서 확인할 수 있습니다.' : '「할 일」 탭에서 이 계획의 할 일을 추가해 보세요.'));
   }
   const gap = r.diff === 0 ? '예상과 같았어요' : `예상보다 ${Math.abs(r.diff)}분 ${r.diff > 0 ? '더 걸렸어요' : '덜 걸렸어요'}`;
-  const key = `${r.done === r.planned ? '할 일을 모두 완료했어요.' : `할 일 ${r.planned}개 중 ${r.done}개를 완료했어요.`}${r.actual || r.estimate ? ' ' + gap + '.' : ''}`;
+  const key = `${r.done === r.planned ? '할 일을 모두 완료했어요.' : `할 일 ${r.planned}개 중 ${r.done}개를 완료했어요.`}${r.actual > 0 ? ' ' + gap + '.' : ''}`;
   return h('div', { class: 'summary' }, basis, h('p', { class: 'key-line' }, key),
     h('p', {}, '할 일 ', n('planned'), '개 중 ', n('done'), '개 완료', h('span', { class: 'dim' }, ' · 지연 '), n('delayed'), h('span', { class: 'dim' }, ' · 막힘 '), n('blocked')),
     h('p', {}, '예상 ', n('estimate'), '분', h('span', { class: 'dim' }, ' / '), '실제 ', n('actual'), '분'),
